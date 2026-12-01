@@ -161,7 +161,7 @@
   top: 0;
   height: 56rpx;
   transform: translateX(-50%);
-  transition: opacity 0.12s ease;
+  transition: opacity 0.36s ease;
 }
 
 .home-controls .home-dots {
@@ -380,7 +380,8 @@
   position: fixed;
   z-index: 80;
   pointer-events: none;
-  transform: translate(-50%, -50%);
+  /* 上移一点，避免浮层正好压在手指下方抢走 touchend，导致松手不结算 */
+  transform: translate(-50%, -135%);
 }
 
 .drag-ghost .app-icon {
@@ -565,6 +566,23 @@
   border-radius: 25rpx;
 }
 
+/* Dock 里的文件夹：与桌面一样在框内显示最多 4 个子图标 */
+.dock-folder-glyphs {
+  padding: 6rpx;
+}
+
+.dock-folder-mini {
+  width: 32rpx;
+  height: 32rpx;
+  margin: 2rpx;
+  border-radius: 9rpx;
+  font-size: 16rpx;
+}
+
+.dock-folder-mini-img {
+  border-radius: 9rpx;
+}
+
 .dock-name {
   margin-top: 8rpx;
   font-size: 18rpx;
@@ -576,9 +594,9 @@
 }
 
 /* ---------- 文件夹面板：iPhone 15 毛玻璃竖向弹层 ---------- */
-/* 统一弹层动效：快速淡入淡出（节点常驻，仅切换透明度） */
+/* 统一弹层动效：淡入淡出（节点常驻，仅切换透明度） */
 .overlay {
-  transition: opacity 0.12s ease, visibility 0.12s ease;
+  transition: opacity 0.36s ease, visibility 0.36s ease;
 }
 
 .overlay-show {

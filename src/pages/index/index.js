@@ -319,7 +319,8 @@ Page({
       keyboardHeight: 0,
       searchBottom: this._defaultSearchBottom || 180,
       visibleItems: buildVisible(this.data.items, '', this.data.dockIds),
-      editing: false
+      editing: false,
+      folderEditing: false
     });
   },
 
@@ -427,6 +428,7 @@ Page({
     const that = this;
     this.setData({
       editing: true,
+      folderEditing: true,
       dragIndex: -1,
       dropIndex: -1,
       homeHeight: this._calcHomeHeight(true)
@@ -445,6 +447,7 @@ Page({
     const that = this;
     this.setData({
       editing: false,
+      folderEditing: false,
       homeHeight: this._calcHomeHeight(false)
     }, function () {
       that.measureRects();
@@ -474,7 +477,7 @@ Page({
       content: '将清空删除、分组与多桌面记录，恢复初始图标。确定吗？',
       success(res) {
         if (res.confirm) {
-          that.setData({ editing: false });
+          that.setData({ editing: false, folderEditing: false });
           that.applyLayout(defaultPages(), { current: 0 });
         }
       }
@@ -483,8 +486,8 @@ Page({
 
   confirmDelete(name, onConfirm) {
     wx.showModal({
-      title: '删除「' + (name || '该图标') + '」',
-      content: '删除后将不再显示在主屏幕，确定删除吗？',
+      title: '删除',
+      content: '确定删除该小程序图标吗？',
       confirmText: '删除',
       confirmColor: '#C0695B',
       success(res) {
@@ -579,6 +582,8 @@ Page({
       lastSwitchAt: 0
     };
     this._dragTargetPage = this.data.currentPage;
+    this._lastDragPoint = { x: touch.clientX, y: touch.clientY };
+    this.measureRects();
   },
 
   onItemTouchMove(e) {
@@ -588,13 +593,19 @@ Page({
     const dx = touch.clientX - start.x;
     const dy = touch.clientY - start.y;
 
+    // 长按已进入编辑态时放宽判定：iPhone 里按住后轻微移动就应开始拖动，
+    // 原来的 160ms + 8px 门槛会让长按后的第一段移动被吞掉，导致合并/排序失效。
     if (!start.moved) {
       const distance = Math.sqrt(dx * dx + dy * dy);
-      if (distance < MOVE_TOLERANCE || Date.now() - start.time < 160) return;
+      const minDistance = this._itemDidLongPress ? 3 : MOVE_TOLERANCE;
+      const minTime = this._itemDidLongPress ? 0 : 160;
+      if (distance < minDistance || Date.now() - start.time < minTime) return;
       start.moved = true;
       start.switchX = touch.clientX;
       if (wx.vibrateShort) wx.vibrateShort({ type: 'light' });
     }
+    // 保存最后一次有效落点：touchend/touchcancel 坐标异常时用它兜底
+    this._lastDragPoint = { x: touch.clientX, y: touch.clientY };
 
     const now = Date.now();
     const pageCount = this.data.pages.length;
@@ -629,8 +640,9 @@ Page({
       : ((this.data.pages[start.page] || [])[start.index] || null);
     const patch = {
       dragging: true,
-      // 仿 iPhone：一旦拖动就进入抖动编辑态
+      // 仿 iPhone：一旦拖动就进入抖动编辑态，桌面与文件夹同步
       editing: true,
+      folderEditing: true,
       dragIndex: start.source === 'grid' ? start.index : -1,
       dragItem: dragItem,
       dragX: touch.clientX,
@@ -710,6 +722,35 @@ Page({
     return -1;
   },
 
+  // 拖拽松手时判断手指最终落在哪个图标上。
+  // 1) 用 id 排除被拖图标本身，避免 splice 后索引错位导致命中自己；
+  // 2) 命中区域向外扩一点，并允许“接近图标中心”也算命中，真机上更易合并。
+  _findDropTarget(clientX, clientY, selfId, ids, rects) {
+    const list = rects || [];
+    const pad = 12;
+    for (let i = 0; i < list.length; i++) {
+      const r = list[i];
+      if (!r || (ids && ids[i] === selfId)) continue;
+      if (clientX >= r.left - pad && clientX <= r.right + pad &&
+        clientY >= r.top - pad && clientY <= r.bottom + pad) return i;
+    }
+    let best = -1;
+    let bestDist = Infinity;
+    for (let i = 0; i < list.length; i++) {
+      const r = list[i];
+      if (!r || (ids && ids[i] === selfId)) continue;
+      const cx = (r.left + r.right) / 2;
+      const cy = (r.top + r.bottom) / 2;
+      const d = Math.sqrt((clientX - cx) * (clientX - cx) + (clientY - cy) * (clientY - cy));
+      const limit = Math.max(30, (r.right - r.left) * 0.5);
+      if (d <= limit && d < bestDist) {
+        bestDist = d;
+        best = i;
+      }
+    }
+    return best;
+  },
+
   // tap 被微小 touchmove 抑制时的兜底：延迟让真实 tap 先走，不再额外弹确认框
   _handleTouchTapFallback(id) {
     setTimeout(() => {
@@ -747,11 +788,93 @@ Page({
     this.onItemTouchEnd(e);
   },
 
+  // 同页松手结算：重新取当前页图标矩形后判定落点，避免 rects 过期导致合并失效。
+  // 命中另一个图标 → 合并（目标为文件夹则加入；两个普通图标则新建文件夹并命名）；
+  // 落在空白 → 按插入槽位自由排序。全程用对象引用，不受 splice 索引变化影响。
+  _finishSamePage(start, point, pages, reset, fromPage, fromIndex, ids) {
+    const finalize = (rects) => {
+      const page = pages[fromPage] || [];
+      const moved = page[fromIndex];
+      if (!moved || !page[fromIndex]) {
+        this.setData(reset);
+        return;
+      }
+
+      const hit = this._findDropTarget(point.x, point.y, start.id, ids, rects);
+      const hitItem = hit >= 0 && hit !== fromIndex ? page[hit] : null;
+      let newFolder = null;
+      let changed = false;
+
+      if (hitItem) {
+        page.splice(fromIndex, 1);
+        if (hitItem.type === 'folder' && moved.type !== 'folder') {
+          // 拖入已有文件夹
+          hitItem.children = (hitItem.children || []).concat([moved]);
+          changed = true;
+        } else if (moved.type === 'folder' && hitItem.type !== 'folder') {
+          // 文件夹拖到普通图标上：把图标放进文件夹
+          moved.children = (moved.children || []).concat([hitItem]);
+          const idx = page.indexOf(hitItem);
+          if (idx >= 0) page.splice(idx, 1, moved);
+          else page.push(moved);
+          newFolder = moved;
+          changed = true;
+        } else if (hitItem.type !== 'folder' && moved.type !== 'folder') {
+          // 两个普通图标合并成新文件夹（iPhone 经典行为）
+          newFolder = {
+            type: 'folder',
+            id: 'folder_' + Date.now(),
+            name: '文件夹',
+            children: [hitItem, moved]
+          };
+          const idx = page.indexOf(hitItem);
+          if (idx >= 0) page.splice(idx, 1, newFolder);
+          else page.push(newFolder);
+          changed = true;
+        } else {
+          // 两个文件夹：合并内部图标
+          moved.children = (moved.children || []).concat(hitItem.children || []);
+          const idx = page.indexOf(hitItem);
+          if (idx >= 0) page.splice(idx, 1, moved);
+          else page.splice(fromIndex, 0, moved);
+          newFolder = moved;
+          changed = true;
+        }
+      } else if (this.data.dropIndex >= 0) {
+        // 空白区域：自由排序
+        const insertAt = this.data.dropIndex;
+        page.splice(fromIndex, 1);
+        const dest = Math.max(0, Math.min(insertAt, page.length));
+        page.splice(dest, 0, moved);
+        changed = true;
+      }
+
+      if (changed && wx.vibrateShort) wx.vibrateShort({ type: 'medium' });
+      this.setData(reset);
+      this.applyLayout(pages, { current: fromPage });
+      if (newFolder) {
+        this.setFolder(JSON.parse(JSON.stringify(newFolder)), { focus: true });
+      }
+    };
+
+    wx.createSelectorQuery()
+      .selectAll('.home-page-active .app-item')
+      .boundingClientRect((rects) => {
+        finalize(rects && rects.length ? rects : this._rects);
+      })
+      .exec();
+  },
+
   onItemTouchEnd(e) {
     const start = this._touchStart;
     this._touchStart = null;
     const touch = e && e.changedTouches && e.changedTouches[0] ? e.changedTouches[0] : null;
-    const overDock = this._pointInRect(touch, this._dockRect) || this.data.dockDrop;
+    // 某些机型在 touchcancel / 快速松手时 changedTouches 坐标为 0，用最后一次 touchmove 坐标兜底
+    const point = (touch && typeof touch.clientX === 'number' && (touch.clientX !== 0 || touch.clientY !== 0))
+      ? { x: touch.clientX, y: touch.clientY }
+      : (this._lastDragPoint || { x: 0, y: 0 });
+    const pointTouch = { clientX: point.x, clientY: point.y };
+    const overDock = this._pointInRect(pointTouch, this._dockRect) || this.data.dockDrop;
     const targetPage = typeof this._dragTargetPage === 'number'
       ? this._dragTargetPage
       : (start ? start.page : 0);
@@ -779,7 +902,7 @@ Page({
 
     // ---------- 落在底部 Dock ----------
     if (overDock) {
-      const dockIndex = this._dockIndexAt(touch);
+      const dockIndex = this._dockIndexAt(pointTouch);
       const draggedLoc = findInPages(pages, start.id);
       const dragged = start.source === 'dock'
         ? this.data.dockApps[start.dockIndex]
@@ -901,29 +1024,9 @@ Page({
       return;
     }
 
-    // 同页：先看落点是否压在文件夹上（用原始命中索引，合并可靠），否则自由排序
-    const hit = this.data.hitIndex;
-    const hitItem = hit >= 0 && hit !== fromIndex ? page[hit] : null;
-    if (hitItem && hitItem.type === 'folder' && page[fromIndex] &&
-      page[fromIndex].type !== 'folder') {
-      const moved = page.splice(fromIndex, 1)[0];
-      hitItem.children = (hitItem.children || []).concat([moved]);
-      if (wx.vibrateShort) wx.vibrateShort({ type: 'medium' });
-      this.setData(reset);
-      this.applyLayout(pages, { current: fromPage });
-      return;
-    }
-
-    const insertAt = this.data.dropIndex;
-    if (insertAt >= 0 && page[fromIndex]) {
-      const moved = page.splice(fromIndex, 1)[0];
-      const dest = Math.max(0, Math.min(insertAt, page.length));
-      page.splice(dest, 0, moved);
-      if (wx.vibrateShort) wx.vibrateShort({ type: 'medium' });
-    }
-
-    this.setData(reset);
-    this.applyLayout(pages, { current: fromPage });
+    // 同页：重新查询当前页矩形后结算落点，命中图标即合并，空白则自由排序
+    const ids = page.map(function (item) { return item.id; });
+    this._finishSamePage(start, point, pages, reset, fromPage, fromIndex, ids);
   },
 
   // ---------- 点击图标 ----------
@@ -946,14 +1049,15 @@ Page({
     if (!found) return;
     const item = this.data.pages[found.page][found.index];
 
-    // 编辑态：点击图标打开设置面板
-    if (this.data.editing) {
-      this.openSetting(JSON.parse(JSON.stringify(item)));
+    // 文件夹一律打开文件夹面板；主屏处于编辑态时，内部图标也进入抖动编辑态
+    if (item.type === 'folder') {
+      this.setFolder(JSON.parse(JSON.stringify(item)), { editing: this.data.editing });
       return;
     }
 
-    if (item.type === 'folder') {
-      this.setFolder(JSON.parse(JSON.stringify(item)));
+    // 编辑态：点击普通图标打开设置面板
+    if (this.data.editing) {
+      this.openSetting(JSON.parse(JSON.stringify(item)));
       return;
     }
     this.launchApp(item);
@@ -1154,6 +1258,7 @@ Page({
     const that = this;
     this.setData({
       editing: true,
+      folderEditing: true,
       dragIndex: -1,
       dropIndex: -1,
       homeHeight: this._calcHomeHeight(true)
@@ -1230,12 +1335,16 @@ Page({
     const opts = options || {};
     const pages = chunk(folder.children || [], FOLDER_PAGE_SIZE);
     const current = Math.min(Math.max(opts.current || 0, 0), pages.length - 1);
+    // 桌面与文件夹编辑态严格同步（和 iPhone 一致）：显式指定时以指定值为准，
+    // 否则跟随当前桌面编辑态，避免一边抖动一边不抖。
+    const editState = typeof opts.editing === 'boolean' ? opts.editing : this.data.editing;
     this.setData({
       folder: folder,
       folderPages: pages,
       folderCurrent: current,
       folderFocus: !!opts.focus,
-      folderEditing: !!opts.editing
+      folderEditing: editState,
+      editing: editState
     });
   },
 
@@ -1294,12 +1403,34 @@ Page({
   },
 
   finishFolderEdit() {
-    this.setData({ folderEditing: false });
+    const that = this;
+    this.setData({ folderEditing: false, editing: false }, function () {
+      that.measureRects();
+    });
     this.saveFolder();
+  },
+
+  // 长按文件夹面板空白处：进入编辑态（桌面同步进入，保持与 iPhone 一致）
+  onFolderPanelLongPress() {
+    // 长按图标已进入编辑，避免图标 longpress 冒泡到面板重复处理
+    if (this.data.folderEditing) return;
+    if (wx.vibrateShort) wx.vibrateShort({ type: 'light' });
+    // 记录进入编辑时刻，防止长按松手后的 tap 立刻退出编辑
+    this._folderEditEnteredAt = Date.now();
+    const that = this;
+    this.setData({
+      folderEditing: true,
+      editing: true,
+      homeHeight: this._calcHomeHeight(true)
+    }, function () {
+      that.measureRects();
+    });
   },
 
   // 编辑态下点文件夹面板空白处：退出编辑但不关闭文件夹
   onFolderPanelTap() {
+    // 刚由长按进入编辑时，忽略松手溯带的 tap
+    if (Date.now() - (this._folderEditEnteredAt || 0) < 500) return;
     if (!this.data.folderEditing) return;
     this.finishFolderEdit();
   },

@@ -58,7 +58,7 @@
             bindtouchend="onItemTouchEnd"
             bindtouchcancel="onItemTouchEnd"
           >
-            <view wx:if="{{editing}}" class="minus" catchtap="removeItem" data-id="{{item.id}}">−</view>
+            <view wx:if="{{editing}}" class="minus" catchtouchstart="noop" catchtouchend="removeItem" catchtap="noop" data-id="{{item.id}}">−</view>
             <view
               class="app-icon {{item.type === 'folder' ? 'folder-icon' : ''}}"
               style="background:{{item.icon ? 'transparent' : (item.type === 'folder' ? 'rgba(255,255,255,0.62)' : 'linear-gradient(145deg, ' + item.from + ', ' + item.to + ')')}}"
@@ -117,14 +117,26 @@
         catchtap="onItemTap"
         catchlongpress="onItemLongPress"
       >
-        <view wx:if="{{editing}}" class="minus" catchtap="removeItem" data-id="{{item.id}}">−</view>
+        <view wx:if="{{editing}}" class="minus" catchtouchstart="noop" catchtouchend="removeItem" catchtap="noop" data-id="{{item.id}}">−</view>
         <view
           class="app-icon {{item.type === 'folder' ? 'folder-icon' : ''}}"
           style="background:{{item.icon ? 'transparent' : (item.type === 'folder' ? 'rgba(255,255,255,0.62)' : 'linear-gradient(145deg, ' + item.from + ', ' + item.to + ')')}}"
         >
           <image wx:if="{{item.icon}}" class="app-icon-img" src="{{item.icon}}" mode="aspectFill" />
           <text wx:elif="{{item.type === 'app'}}" class="app-glyph">{{item.glyph}}</text>
-          <text wx:else class="folder-ghost-label">文件夹</text>
+          <view wx:else class="folder-glyphs">
+            <view
+              wx:for="{{item.children}}"
+              wx:for-item="child"
+              wx:for-index="childIndex"
+              wx:if="{{childIndex < 4}}"
+              class="folder-mini"
+              style="background:{{child.icon ? 'transparent' : 'linear-gradient(145deg, ' + child.from + ', ' + child.to + ')'}}"
+            >
+              <image wx:if="{{child.icon}}" class="folder-mini-img" src="{{child.icon}}" mode="aspectFill" />
+              <text wx:else>{{child.glyph}}</text>
+            </view>
+          </view>
         </view>
         <text class="app-name">{{item.name}}</text>
       </view>
@@ -152,12 +164,24 @@
   <!-- 拖拽浮层 -->
   <view wx:if="{{dragging && dragItem}}" class="drag-ghost" style="left:{{dragX}}px;top:{{dragY}}px">
     <view
-      class="app-icon"
+      class="app-icon {{dragItem.type === 'folder' ? 'folder-icon' : ''}}"
       style="background:{{dragItem.icon ? 'transparent' : (dragItem.type === 'folder' ? 'rgba(255,255,255,0.75)' : 'linear-gradient(145deg, ' + dragItem.from + ', ' + dragItem.to + ')')}}"
     >
       <image wx:if="{{dragItem.icon}}" class="app-icon-img" src="{{dragItem.icon}}" mode="aspectFill" />
       <text wx:elif="{{dragItem.type === 'app'}}" class="app-glyph">{{dragItem.glyph}}</text>
-      <text wx:else class="folder-ghost-label">文件夹</text>
+      <view wx:else class="folder-glyphs">
+        <view
+          wx:for="{{dragItem.children}}"
+          wx:for-item="child"
+          wx:for-index="childIndex"
+          wx:if="{{childIndex < 4}}"
+          class="folder-mini"
+          style="background:{{child.icon ? 'transparent' : 'linear-gradient(145deg, ' + child.from + ', ' + child.to + ')'}}"
+        >
+          <image wx:if="{{child.icon}}" class="folder-mini-img" src="{{child.icon}}" mode="aspectFill" />
+          <text wx:else>{{child.glyph}}</text>
+        </view>
+      </view>
     </view>
   </view>
 
@@ -180,9 +204,25 @@
       bindtouchend="onDockTouchEnd"
       bindtouchcancel="onDockTouchEnd"
     >
-      <view class="dock-icon" style="background:{{item.icon ? 'transparent' : 'linear-gradient(145deg, ' + item.from + ', ' + item.to + ')'}}">
+      <view
+        class="dock-icon {{item.type === 'folder' ? 'folder-icon' : ''}}"
+        style="background:{{item.icon ? 'transparent' : (item.type === 'folder' ? 'rgba(255,255,255,0.62)' : 'linear-gradient(145deg, ' + item.from + ', ' + item.to + ')')}}"
+      >
         <image wx:if="{{item.icon}}" class="dock-icon-img" src="{{item.icon}}" mode="aspectFill" />
-        <text wx:else class="dock-glyph">{{item.glyph}}</text>
+        <text wx:elif="{{item.type === 'app'}}" class="dock-glyph">{{item.glyph}}</text>
+        <view wx:else class="folder-glyphs dock-folder-glyphs">
+          <view
+            wx:for="{{item.children}}"
+            wx:for-item="child"
+            wx:for-index="childIndex"
+            wx:if="{{childIndex < 4}}"
+            class="folder-mini dock-folder-mini"
+            style="background:{{child.icon ? 'transparent' : 'linear-gradient(145deg, ' + child.from + ', ' + child.to + ')'}}"
+          >
+            <image wx:if="{{child.icon}}" class="folder-mini-img dock-folder-mini-img" src="{{child.icon}}" mode="aspectFill" />
+            <text wx:else>{{child.glyph}}</text>
+          </view>
+        </view>
       </view>
       <text class="dock-name">{{item.name}}</text>
     </view>
@@ -190,7 +230,7 @@
 
   <!-- 文件夹面板：iPhone 15 风格半透明毛玻璃竖向弹层 -->
   <view class="folder-mask overlay {{folder ? 'overlay-show' : 'overlay-hide'}}" bindtap="closeFolder">
-    <view wx:if="{{folder}}" class="folder-panel" catchtap="onFolderPanelTap">
+    <view wx:if="{{folder}}" class="folder-panel" catchtap="onFolderPanelTap" bindlongpress="onFolderPanelLongPress">
       <input
         class="folder-name-input"
         value="{{folder.name}}"
@@ -198,6 +238,7 @@
         bindinput="onFolderNameInput"
         bindblur="saveFolder"
         catchtap="noop"
+        catchlongpress="noop"
         maxlength="12"
       />
 
@@ -219,7 +260,7 @@
               catchtap="onFolderItemTap"
               catchlongpress="onFolderItemLongPress"
             >
-              <view wx:if="{{folderEditing}}" class="minus" catchtap="removeFolderItem" data-id="{{child.id}}">−</view>
+              <view wx:if="{{folderEditing}}" class="minus" catchtouchstart="noop" catchtouchend="removeFolderItem" catchtap="noop" data-id="{{child.id}}">−</view>
               <view class="app-icon" style="background:{{child.icon ? 'transparent' : 'linear-gradient(145deg, ' + child.from + ', ' + child.to + ')'}}">
                 <image wx:if="{{child.icon}}" class="app-icon-img" src="{{child.icon}}" mode="aspectFill" />
                 <text wx:else class="app-glyph">{{child.glyph}}</text>
