@@ -658,10 +658,12 @@ Page({
     if (!start.moved) {
       const distance = Math.sqrt(dx * dx + dy * dy);
 
-      // 非编辑态的水平滑动 = 翻桌面手势，不是拖动、更不该进编辑态。
+      // 水平滑动 = 翻桌面手势（编辑态下同样生效，除非本次已按住满 1 秒进入拖动）。
       // 判定放在时间/距离门槛之前：快速轻滑也能立即响应；一旦判定为滑动，
-      // 整段手势都只做翻页，绝不再落入下方拖拽分支把 editing 置为 true。
-      if (!this.data.editing && !this._itemDidLongPress && !start.swiped) {
+      // 整段手势都只做翻页，不再落入下方拖拽分支。
+      // 用「本次是否长按」区分滑动与拖动：编辑态下短按左右滑→翻桌面；
+      // 按住满 1 秒后再拖→排序；单纯点击无位移→照常弹设置。
+      if (!this._itemDidLongPress && !start.swiped) {
         const horizontal = Math.abs(dx) >= 24 && Math.abs(dx) > Math.abs(dy) * 1.2;
         if (horizontal) {
           this._cancelLongPress();
@@ -676,8 +678,8 @@ Page({
           }
           return;
         }
-        // 非编辑态的向下滑动 = 进入搜索（与桌面空白处向下手势一致）
-        if (dy >= 24 && dy > Math.abs(dx) * 1.2) {
+        // 向下滑动进入搜索仅限非编辑态：编辑态下垂直拖动是排序手势，不能冲突
+        if (!this.data.editing && dy >= 24 && dy > Math.abs(dx) * 1.2) {
           this._cancelLongPress();
           start.swiped = true;
           start.swipeDown = true;
@@ -1443,25 +1445,45 @@ Page({
       return;
     }
 
-    const loc = findInPages(pages, s.id);
-    if (!loc) {
-      this.closeSetting();
-      return;
-    }
-    const updated = Object.assign({}, pages[loc.page][loc.index], {
+    const patch = {
       name: name,
       link: link,
       appid: appid,
       icon: s.icon || '',
       glyph: (s.glyph || '').charAt(0) || '应',
       from: s.from,
-      to: s.to,
-      // 填入短链或真实 AppID 后才允许跳转；占位示例仍保持 demo
-      demo: canLaunch ? false : pages[loc.page][loc.index].demo
-    });
-    pages[loc.page][loc.index] = updated;
-    this.setData({ setting: null, settingStepsOpen: false });
-    this.applyLayout(pages);
+      to: s.to
+    };
+    const loc = findInPages(pages, s.id);
+    if (loc) {
+      const updated = Object.assign({}, pages[loc.page][loc.index], patch, {
+        // 填入短链或真实 AppID 后才允许跳转；占位示例仍保持 demo
+        demo: canLaunch ? false : pages[loc.page][loc.index].demo
+      });
+      pages[loc.page][loc.index] = updated;
+      this.setData({ setting: null, settingStepsOpen: false });
+      this.applyLayout(pages);
+      return;
+    }
+    // 文件夹内图标不在 pages 顶层：写回当前打开的文件夹 children，
+    // 并同步桌面 / Dock（collectAll 会把文件夹内图标一并收集）。
+    if (this.data.folder) {
+      const folder = JSON.parse(JSON.stringify(this.data.folder));
+      const childIdx = indexOfId(folder.children || [], s.id);
+      if (childIdx > -1) {
+        folder.children[childIdx] = Object.assign({}, folder.children[childIdx], patch, {
+          demo: canLaunch ? false : folder.children[childIdx].demo
+        });
+        this.setData({ setting: null, settingStepsOpen: false });
+        this.applyLayout(this._folderItemsWith(folder));
+        this.setFolder(folder, {
+          editing: this.data.folderEditing,
+          current: this.data.folderCurrent
+        });
+        return;
+      }
+    }
+    this.closeSetting();
   },
 
   // 长按任意图标：立即进入桌面编辑态（仿 iPhone），随后可直接拖动
@@ -1612,6 +1634,13 @@ Page({
   },
 
   onFolderSwiperChange(e) {
+    // 拖拽切页时视图完全由 touchmove 里的 folderCurrent 驱动（所见即所得）。
+    // 若此时让 swiper 的 change 回写，动画过渡值会把 folderCurrent 拉回原页。
+    if (this.data.dragging) return;
+    // 图标上横滑翻页是 touchmove 里程序化 setData 驱动的。swiper 同时收到手势，
+    // 它的 change 会带着动画中间值回写，把刚翻到的页拉回去（编辑态下尤其明显）。
+    // 图标手势刚发生后的短时间内忽略原生 change；文件夹面板空白处滑动仍可正常翻页。
+    if (Date.now() - (this._folderSwipedAt || 0) < 600) return;
     this.setData({ folderCurrent: Number(e.detail.current) || 0 });
   },
 
@@ -1658,13 +1687,36 @@ Page({
   },
 
   onFolderItemTap(e) {
-    if (this.data.folderEditing) return;
-    // 拖拽松手溯带的 tap 不当成点击，避免刚移出图标又触发跳转
+    // 拖拽/翻页松手溯带的 tap 不当成点击
     if (Date.now() - (this._folderDragEndAt || 0) < 400) return;
-    const id = e.currentTarget.dataset.id;
+    this._handleFolderItemTap(e.currentTarget.dataset.id);
+  },
+
+  // 文件夹内图标的统一点击入口：编辑态打开设置面板，非编辑态跳转小程序。
+  // 与桌面 _handleItemTap 共用 _lastTapId/_lastTapAt 去重，tap 与 touchend 兜底只生效一次。
+  _handleFolderItemTap(id) {
+    if (!id || this.data.dragging) return;
+    const now = Date.now();
+    if (this._lastTapId === id && now - (this._lastTapAt || 0) < 400) return;
+    this._lastTapId = id;
+    this._lastTapAt = now;
     const index = this._folderChildIndex(id);
     const item = this.data.folder && this.data.folder.children[index];
-    if (item) this.launchApp(item);
+    if (!item) return;
+    if (this.data.folderEditing) {
+      this.openSetting(JSON.parse(JSON.stringify(item)));
+      return;
+    }
+    this.launchApp(item);
+  },
+
+  // tap 被微小 touchmove 抑制时的兜底，与桌面 _handleTouchTapFallback 一致：
+  // 延迟 120ms 让真实 tap 先走，再去重决定是否补一次跳转。
+  _handleFolderTapFallback(id) {
+    setTimeout(() => {
+      if (this._lastTapId === id && Date.now() - (this._lastTapAt || 0) < 400) return;
+      this._handleFolderItemTap(id);
+    }, 120);
   },
 
   // ---------- 文件夹内图标拖拽：面板内让位排序 / 拖出面板外移到桌面 ----------
@@ -1731,8 +1783,10 @@ Page({
     if (!s.moved) {
       const distance = Math.sqrt(dx * dx + dy * dy);
 
-      // 非编辑态的水平滑动 = 文件夹翻页手势，不进编辑态、不拖动
-      if (!this.data.folderEditing && !this._folderItemDidLongPress && !s.swiped) {
+      // 水平滑动 = 文件夹翻页手势（编辑态下同样生效，除非本次已按住满 1 秒进入拖动）。
+      // 与桌面一致：编辑态短按左右滑→翻文件夹页；按住满 1 秒后再拖→面板内排序/拖出面板；
+      // 单纯点击保留原有语义（编辑态不跳转）。整段手势一旦判为滑动就不再落入拖拽分支。
+      if (!this._folderItemDidLongPress && !s.swiped) {
         const horizontal = Math.abs(dx) >= 24 && Math.abs(dx) > Math.abs(dy) * 1.2;
         if (horizontal) {
           this._cancelLongPress();
@@ -1740,7 +1794,8 @@ Page({
           const count = this.data.folderPages.length;
           const page = this.data.folderCurrent + (dx < 0 ? 1 : -1);
           if (page >= 0 && page < count) {
-            this.setData({ folderCurrent: page });
+            this._folderSwipedAt = Date.now();
+            this.setData({ folderCurrent: page }, () => { this.measureRects(); });
             if (wx.vibrateShort) wx.vibrateShort({ type: 'light' });
           }
           return;
@@ -1822,8 +1877,13 @@ Page({
     this._cancelLongPress();
     if (!s || !s.moved) {
       this.setData(reset);
-      // 水平翻页手势不算点击
-      if (s && s.swiped) this._folderDragEndAt = Date.now();
+      // 水平翻页手势不算点击；未长按、未滑动的轻点补一次兜底，
+      // 保证微小 touchmove 抑制 catchtap 时仍能和桌面一样跳转小程序。
+      if (s && s.swiped) {
+        this._folderDragEndAt = Date.now();
+      } else if (s && !this._folderItemDidLongPress) {
+        this._handleFolderTapFallback(s.id);
+      }
       return;
     }
     this._folderDragEndAt = Date.now();
