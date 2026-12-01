@@ -1,0 +1,372 @@
+<view class="screen">
+  <!-- 顶部安全区占位（不显示状态栏内容） -->
+  <view style="height:{{statusBarHeight}}px"></view>
+
+  <!-- 顶部左侧：最小化（仿微信胶囊灰底白图标）+ 新增小程序 -->
+  <view class="top-actions" style="top:{{actionTop}}px; left:{{actionLeft}}px">
+    <view class="round-btn" style="width:{{actionSize}}px; height:{{actionSize}}px" hover-class="round-btn-hover" bindtap="showExitGuide">
+      <view class="kebab-dots">
+        <view class="kebab-dot"></view>
+        <view class="kebab-dot"></view>
+        <view class="kebab-dot"></view>
+      </view>
+    </view>
+    <view class="round-btn" style="width:{{actionSize}}px; height:{{actionSize}}px" hover-class="round-btn-hover" bindtap="openNewSetting">
+      <view class="plus-icon-h"></view>
+      <view class="plus-icon-v"></view>
+    </view>
+  </view>
+
+  <!-- 柔和光斑 -->
+  <view class="glow glow-a"></view>
+  <view class="glow glow-b"></view>
+
+  <!-- 主屏：多桌面，仿 iPhone 左右翻页 -->
+  <block wx:if="{{!searchOpen}}">
+    <swiper
+      class="home-swiper"
+      style="height:{{homeHeight}}px"
+      current="{{currentPage}}"
+      bindchange="onSwiperChange"
+      disable-touch="{{dragging}}"
+      indicator-dots="{{false}}"
+      duration="200"
+    >
+      <swiper-item wx:for="{{pages}}" wx:for-item="page" wx:for-index="pageIndex" wx:key="*this">
+        <view
+          class="grid home-page {{pageIndex === currentPage ? 'home-page-active' : ''}}"
+          bindlongpress="onGridLongPress"
+          bindtap="onGridTap"
+          bindtouchstart="onHomeTouchStart"
+          bindtouchend="onHomeTouchEnd"
+          bindtouchcancel="onHomeTouchCancel"
+        >
+          <view
+            wx:for="{{page}}"
+            wx:for-item="item"
+            wx:for-index="index"
+            wx:key="id"
+            class="app-item {{editing ? 'jiggling' : ''}} {{dragIndex === index && dragging ? 'drag-source' : ''}} {{(hitIndex === index || dropIndex === index) && dragging ? 'drop-target' : ''}}"
+            hover-class="app-item-hover"
+            hover-stay-time="80"
+            data-index="{{index}}"
+            data-id="{{item.id}}"
+            catchtap="onItemTap"
+            catchlongpress="onItemLongPress"
+            catchtouchstart="onItemTouchStart"
+            catchtouchmove="onItemTouchMove"
+            bindtouchend="onItemTouchEnd"
+            bindtouchcancel="onItemTouchEnd"
+          >
+            <view wx:if="{{editing}}" class="minus" catchtap="removeItem" data-id="{{item.id}}">−</view>
+            <view
+              class="app-icon {{item.type === 'folder' ? 'folder-icon' : ''}}"
+              style="background:{{item.icon ? 'transparent' : (item.type === 'folder' ? 'rgba(255,255,255,0.62)' : 'linear-gradient(145deg, ' + item.from + ', ' + item.to + ')')}}"
+            >
+              <image wx:if="{{item.icon}}" class="app-icon-img" src="{{item.icon}}" mode="aspectFill" />
+              <text wx:elif="{{item.type === 'app'}}" class="app-glyph">{{item.glyph}}</text>
+              <view wx:else class="folder-glyphs">
+                <view
+                  wx:for="{{item.children}}"
+                  wx:for-item="child"
+                  wx:for-index="childIndex"
+                  wx:if="{{childIndex < 4}}"
+                  class="folder-mini"
+                  style="background:{{child.icon ? 'transparent' : 'linear-gradient(145deg, ' + child.from + ', ' + child.to + ')'}}"
+                >
+                  <image wx:if="{{child.icon}}" class="folder-mini-img" src="{{child.icon}}" mode="aspectFill" />
+                  <text wx:else>{{child.glyph}}</text>
+                </view>
+              </view>
+            </view>
+            <text class="app-name">{{item.name}}</text>
+          </view>
+        </view>
+      </swiper-item>
+    </swiper>
+
+    <!-- 仿 iPhone：搜索入口与页码点在同一位置淡入淡出切换 -->
+    <view class="home-controls">
+      <view class="page-dots home-dots {{dotsMode || editing ? 'ctrl-visible' : 'ctrl-hidden'}}">
+        <view
+          wx:for="{{pages}}"
+          wx:for-item="page"
+          wx:for-index="dotIndex"
+          wx:key="*this"
+          class="page-dot {{dotIndex === currentPage ? 'active' : ''}}"
+          data-index="{{dotIndex}}"
+          catchtap="onPageDotTap"
+        ></view>
+      </view>
+      <view class="home-search-entry {{dotsMode || editing ? 'ctrl-hidden' : 'ctrl-visible'}}" hover-class="home-search-entry-hover" bindtap="openSearch">
+        <view class="home-search-glass"></view>
+        <text class="home-search-text">搜索</text>
+      </view>
+    </view>
+  </block>
+
+  <!-- 下拉进入搜索：无关键词时按最近使用倒序平铺，有关键词时显示匹配结果 -->
+  <view wx:else class="grid search-grid" style="padding-bottom:{{keyboardHeight + 160}}px" bindlongpress="onGridLongPress" bindtap="onGridTap" bindtouchstart="onSearchTouchStart" bindtouchend="onSearchTouchEnd" bindtouchcancel="onSearchTouchCancel">
+      <view
+        wx:for="{{visibleItems}}"
+        wx:key="id"
+        class="app-item {{editing ? 'jiggling' : ''}}"
+        hover-class="app-item-hover"
+        hover-stay-time="80"
+        data-id="{{item.id}}"
+        catchtap="onItemTap"
+        catchlongpress="onItemLongPress"
+      >
+        <view wx:if="{{editing}}" class="minus" catchtap="removeItem" data-id="{{item.id}}">−</view>
+        <view
+          class="app-icon {{item.type === 'folder' ? 'folder-icon' : ''}}"
+          style="background:{{item.icon ? 'transparent' : (item.type === 'folder' ? 'rgba(255,255,255,0.62)' : 'linear-gradient(145deg, ' + item.from + ', ' + item.to + ')')}}"
+        >
+          <image wx:if="{{item.icon}}" class="app-icon-img" src="{{item.icon}}" mode="aspectFill" />
+          <text wx:elif="{{item.type === 'app'}}" class="app-glyph">{{item.glyph}}</text>
+          <text wx:else class="folder-ghost-label">文件夹</text>
+        </view>
+        <text class="app-name">{{item.name}}</text>
+      </view>
+  </view>
+
+  <view wx:if="{{searchOpen && !visibleItems.length}}" class="empty">没有找到匹配的小程序</view>
+
+  <!-- 搜索框：贴着键盘上方弹出，过滤逻辑与之前一致 -->
+  <view wx:if="{{searchOpen}}" class="search-overlay" style="bottom:{{searchBottom}}px">
+    <view class="search-glass search-overlay-glass"></view>
+    <input
+      class="search-input"
+      value="{{keyword}}"
+      focus="{{searchFocus}}"
+      bindinput="onSearch"
+      bindkeyboardheightchange="onKeyboardHeightChange"
+      placeholder="搜索小程序"
+      placeholder-class="search-ph"
+      confirm-type="search"
+      adjust-position="{{false}}"
+    />
+    <view wx:if="{{keyword}}" class="search-clear" catchtap="clearSearch">×</view>
+  </view>
+
+  <!-- 拖拽浮层 -->
+  <view wx:if="{{dragging && dragItem}}" class="drag-ghost" style="left:{{dragX}}px;top:{{dragY}}px">
+    <view
+      class="app-icon"
+      style="background:{{dragItem.icon ? 'transparent' : (dragItem.type === 'folder' ? 'rgba(255,255,255,0.75)' : 'linear-gradient(145deg, ' + dragItem.from + ', ' + dragItem.to + ')')}}"
+    >
+      <image wx:if="{{dragItem.icon}}" class="app-icon-img" src="{{dragItem.icon}}" mode="aspectFill" />
+      <text wx:elif="{{dragItem.type === 'app'}}" class="app-glyph">{{dragItem.glyph}}</text>
+      <text wx:else class="folder-ghost-label">文件夹</text>
+    </view>
+  </view>
+
+  <!-- 拖到屏幕右缘时提示新建桌面 -->
+  <view wx:if="{{edgeHint}}" class="edge-hint">新建桌面</view>
+
+  <!-- 底部 Dock -->
+  <view class="dock {{dockDrop ? 'dock-drop' : ''}}">
+    <view
+      wx:for="{{dockApps}}"
+      wx:key="id"
+      class="dock-item {{dockDropIndex === index && dragging ? 'dock-item-target' : ''}}"
+      hover-class="dock-item-hover"
+      hover-stay-time="80"
+      data-index="{{index}}"
+      data-id="{{item.id}}"
+      bindtap="onDockTap"
+      bindtouchstart="onDockTouchStart"
+      catchtouchmove="onDockTouchMove"
+      bindtouchend="onDockTouchEnd"
+      bindtouchcancel="onDockTouchEnd"
+    >
+      <view class="dock-icon" style="background:{{item.icon ? 'transparent' : 'linear-gradient(145deg, ' + item.from + ', ' + item.to + ')'}}">
+        <image wx:if="{{item.icon}}" class="dock-icon-img" src="{{item.icon}}" mode="aspectFill" />
+        <text wx:else class="dock-glyph">{{item.glyph}}</text>
+      </view>
+      <text class="dock-name">{{item.name}}</text>
+    </view>
+  </view>
+
+  <!-- 文件夹面板：iPhone 15 风格半透明毛玻璃竖向弹层 -->
+  <view class="folder-mask overlay {{folder ? 'overlay-show' : 'overlay-hide'}}" bindtap="closeFolder">
+    <view wx:if="{{folder}}" class="folder-panel" catchtap="onFolderPanelTap">
+      <input
+        class="folder-name-input"
+        value="{{folder.name}}"
+        focus="{{folderFocus}}"
+        bindinput="onFolderNameInput"
+        bindblur="saveFolder"
+        catchtap="noop"
+        maxlength="12"
+      />
+
+      <swiper
+        class="folder-swiper"
+        current="{{folderCurrent}}"
+        bindchange="onFolderSwiperChange"
+        indicator-dots="{{false}}"
+        duration="220"
+      >
+        <swiper-item wx:for="{{folderPages}}" wx:for-item="page" wx:key="*this">
+          <view class="folder-grid">
+            <view
+              wx:for="{{page}}"
+              wx:for-item="child"
+              wx:key="id"
+              class="folder-item {{folderEditing ? 'jiggling' : ''}}"
+              data-id="{{child.id}}"
+              catchtap="onFolderItemTap"
+              catchlongpress="onFolderItemLongPress"
+            >
+              <view wx:if="{{folderEditing}}" class="minus" catchtap="removeFolderItem" data-id="{{child.id}}">−</view>
+              <view class="app-icon" style="background:{{child.icon ? 'transparent' : 'linear-gradient(145deg, ' + child.from + ', ' + child.to + ')'}}">
+                <image wx:if="{{child.icon}}" class="app-icon-img" src="{{child.icon}}" mode="aspectFill" />
+                <text wx:else class="app-glyph">{{child.glyph}}</text>
+              </view>
+              <text class="app-name">{{child.name}}</text>
+            </view>
+          </view>
+        </swiper-item>
+      </swiper>
+
+      <view class="folder-bottom">
+        <view wx:if="{{folderPages.length > 1}}" class="page-dots">
+          <view
+            wx:for="{{folderPages}}"
+            wx:for-item="page"
+            wx:for-index="dotIndex"
+            wx:key="*this"
+            class="page-dot {{dotIndex === folderCurrent ? 'active' : ''}}"
+            data-index="{{dotIndex}}"
+            catchtap="onFolderDotTap"
+          ></view>
+        </view>
+      </view>
+    </view>
+  </view>
+
+  <!-- 编辑态：图标设置面板（AppID / 简称 / 色块） -->
+  <view class="folder-mask overlay {{setting ? 'overlay-show' : 'overlay-hide'}}" bindtap="closeSetting">
+    <view wx:if="{{setting}}" class="setting-panel" catchtap="noop">
+      <text class="setting-title">{{settingMode === 'new' ? '新增小程序' : '图标设置'}}</text>
+      <text class="setting-subtitle">{{settingMode === 'new' ? '填写信息后在桌面生成图标' : setting.name}}</text>
+
+      <!-- 名称 -->
+      <view class="setting-label">名称</view>
+      <input
+        class="setting-appid-input"
+        value="{{setting.name}}"
+        placeholder="小程序名称"
+        placeholder-class="setting-ph"
+        bindinput="onSettingInput"
+        data-field="name"
+        confirm-type="done"
+      />
+
+      <!-- 小程序链接（短链，跳转无需白名单） -->
+      <view class="setting-label">小程序链接</view>
+      <view class="setting-appid-row">
+        <input
+          class="setting-appid-input"
+          value="{{setting.link}}"
+          placeholder="粘贴小程序链接（必填）"
+          placeholder-class="setting-ph"
+          bindinput="onSettingInput"
+          data-field="link"
+          confirm-type="done"
+        />
+        <view class="setting-btn setting-paste" hover-class="setting-btn-hover" catchtap="pasteAppid">粘贴</view>
+      </view>
+      <view class="setting-help" catchtap="toggleSettingSteps">如何复制小程序链接？</view>
+      <view wx:if="{{settingStepsOpen}}" class="setting-steps">
+        <text class="setting-step-line">1 · 在微信里打开目标小程序。</text>
+        <text class="setting-step-line">2 · 点右上角「···」，在菜单里找到「复制链接」并点击。</text>
+        <text class="setting-step-line">3 · 回到这里点「粘贴」，再点「完成」保存。</text>
+      </view>
+
+      <!-- 本地图标：选图后保存到小程序本地，未设置则兜底色块 -->
+      <view class="setting-label">本地图标（可选）</view>
+      <view class="setting-icon-row">
+        <view class="setting-icon-preview">
+          <image wx:if="{{setting.icon}}" class="setting-icon-img" src="{{setting.icon}}" mode="aspectFill" />
+          <text wx:else class="setting-icon-ph">无</text>
+        </view>
+        <view class="setting-btn setting-icon-pick" hover-class="setting-btn-hover" catchtap="pickLocalIcon">选择图片</view>
+        <view wx:if="{{setting.icon}}" class="setting-btn setting-icon-clear" hover-class="setting-btn-hover" catchtap="clearLocalIcon">移除</view>
+      </view>
+
+      <!-- 显示简称（一个字） -->
+      <view class="setting-label">显示简称（一个字）</view>
+      <input
+        class="setting-glyph-input"
+        value="{{setting.glyph}}"
+        placeholder="字"
+        placeholder-class="setting-ph"
+        bindinput="onSettingInput"
+        bindblur="onGlyphBlur"
+        data-field="glyph"
+        confirm-type="done"
+      />
+
+      <!-- 显示色块 -->
+      <view class="setting-label">图标色块</view>
+      <view class="setting-swatches">
+        <view
+          wx:for="{{swatches}}"
+          wx:key="name"
+          class="setting-swatch {{setting.from === item.from ? 'selected' : ''}}"
+          style="background:linear-gradient(145deg, {{item.from}}, {{item.to}})"
+          data-index="{{index}}"
+          catchtap="pickSwatch"
+        >
+          <text wx:if="{{setting.from === item.from}}" class="swatch-check">✓</text>
+        </view>
+      </view>
+
+      <view class="setting-save" hover-class="setting-save-hover" catchtap="saveSetting">完成</view>
+    </view>
+  </view>
+
+  <!-- 浮窗引导弹层：微信原生浮窗需用户手动开启 -->
+  <view class="guide-mask overlay {{showGuide ? 'overlay-show' : 'overlay-hide'}}" bindtap="hideGuide">
+    <view wx:if="{{showGuide}}" class="guide-card" catchtap="noop">
+      <text class="guide-title">最小化到微信浮窗</text>
+
+      <view class="guide-step">
+        <text class="guide-step-num">1</text>
+        <text class="guide-step-desc">点小程序右上角的「···」</text>
+      </view>
+
+      <view class="guide-step">
+        <text class="guide-step-num">2</text>
+        <text class="guide-step-desc">在菜单里选择「浮窗」</text>
+      </view>
+
+      <view class="guide-step">
+        <text class="guide-step-num">3</text>
+        <text class="guide-step-desc">回到微信任意页面，点左侧浮窗即可打开</text>
+      </view>
+
+      <view class="guide-tip">微信浮窗需手动开启一次，之后点左侧悬浮入口就能随时回来。</view>
+
+      <view class="guide-ok" hover-class="guide-ok-hover" bindtap="hideGuide">知道了</view>
+    </view>
+  </view>
+
+  <!-- 自定义底部操作菜单：与弹层同款毛玻璃底色 -->
+  <view class="action-mask overlay {{actionSheet ? 'overlay-show' : 'overlay-hide'}}" bindtap="hideActionSheet">
+    <view wx:if="{{actionSheet}}" class="action-panel" catchtap="noop">
+      <view
+        wx:for="{{actionSheet.items}}"
+        wx:for-index="idx"
+        wx:key="*this"
+        class="action-item {{idx === 1 ? 'action-item-danger' : ''}}"
+        hover-class="action-item-hover"
+        data-index="{{idx}}"
+        catchtap="onActionSheetItem"
+      >{{item}}</view>
+      <view class="action-cancel" hover-class="action-cancel-hover" catchtap="hideActionSheet">取消</view>
+    </view>
+  </view>
+</view>

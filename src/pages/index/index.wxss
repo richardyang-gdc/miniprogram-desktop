@@ -1,0 +1,1067 @@
+.screen {
+  position: relative;
+  min-height: 100vh;
+  box-sizing: border-box;
+  overflow: hidden;
+  background: linear-gradient(165deg, #F6F3ED 0%, #EBE7DE 48%, #DEE4E0 100%);
+}
+
+/* ---------- 光斑 ---------- */
+.glow {
+  position: absolute;
+  border-radius: 50%;
+  filter: blur(60rpx);
+  pointer-events: none;
+}
+
+.glow-a {
+  width: 420rpx;
+  height: 420rpx;
+  top: -120rpx;
+  right: -120rpx;
+  background: rgba(255, 250, 235, 0.55);
+}
+
+.glow-b {
+  width: 460rpx;
+  height: 460rpx;
+  bottom: 60rpx;
+  left: -180rpx;
+  background: rgba(196, 214, 205, 0.35);
+}
+
+/* ---------- 搜索 ---------- */
+.searchbar {
+  position: relative;
+  margin: 24rpx 40rpx 12rpx;
+  height: 74rpx;
+  background: rgba(255, 255, 255, 0.58);
+  border-radius: 37rpx;
+  display: flex;
+  align-items: center;
+  padding: 0 26rpx;
+  box-sizing: border-box;
+  box-shadow: 0 4rpx 18rpx rgba(70, 70, 80, 0.05), inset 0 1rpx 2rpx rgba(255, 255, 255, 0.8);
+  z-index: 2;
+}
+
+.search-glass {
+  width: 26rpx;
+  height: 26rpx;
+  border: 3rpx solid #9C9CA2;
+  border-radius: 50%;
+  margin-right: 16rpx;
+  position: relative;
+  flex-shrink: 0;
+  box-sizing: content-box;
+}
+
+.search-glass::after {
+  content: '';
+  position: absolute;
+  width: 14rpx;
+  height: 3rpx;
+  background: #9C9CA2;
+  border-radius: 2rpx;
+  right: -11rpx;
+  bottom: -3rpx;
+  transform: rotate(45deg);
+}
+
+.search-input {
+  flex: 1;
+  font-size: 27rpx;
+  color: #3B3B3E;
+}
+
+.search-ph {
+  color: #A8A8AE;
+}
+
+.search-clear {
+  font-size: 38rpx;
+  line-height: 1;
+  color: #9C9CA2;
+  padding: 0 6rpx;
+}
+
+/* 搜索框：贴在键盘上方弹出 */
+.search-overlay {
+  position: fixed;
+  left: 24rpx;
+  right: 24rpx;
+  height: 88rpx;
+  box-sizing: border-box;
+  display: flex;
+  align-items: center;
+  padding: 0 22rpx;
+  background: rgba(250, 250, 252, 0.82);
+  backdrop-filter: blur(34rpx);
+  -webkit-backdrop-filter: blur(34rpx);
+  border-radius: 32rpx;
+  border: 1rpx solid rgba(255, 255, 255, 0.7);
+  box-shadow: 0 12rpx 40rpx rgba(30, 30, 40, 0.16);
+  z-index: 120;
+}
+
+.search-overlay-glass {
+  margin-right: 16rpx;
+}
+
+.search-overlay .search-input {
+  flex: 1;
+  height: 84rpx;
+}
+
+/* ---------- 图标宫格 / 多桌面 ---------- */
+.home-swiper {
+  width: 100%;
+}
+
+.grid {
+  position: relative;
+  display: flex;
+  flex-wrap: wrap;
+  align-content: flex-start;
+  /* 顶部留白避开左上角「最小化」按钮 */
+  padding: 92rpx 28rpx 40rpx;
+  box-sizing: border-box;
+  z-index: 1;
+}
+
+.home-page {
+  height: 100%;
+}
+
+/* 每页 4 × 5，压缩行距以适配更多机型 */
+.home-page .app-item {
+  margin-bottom: 24rpx;
+}
+
+/* 下拉搜索页：复用 .grid 的 92rpx 顶部留白，图标位置与主屏一致 */
+.search-grid {
+  min-height: 100vh;
+}
+
+/* 仿 iPhone：页码/搜索入口位于 Dock 上方 */
+.home-controls {
+  position: fixed;
+  left: 0;
+  right: 0;
+  bottom: calc(176rpx + env(safe-area-inset-bottom));
+  height: 56rpx;
+  z-index: 20;
+}
+
+/* 搜索入口与页码点完全重叠，用透明度自然过渡 */
+.home-controls .home-dots,
+.home-controls .home-search-entry {
+  position: absolute;
+  left: 50%;
+  top: 0;
+  height: 56rpx;
+  transform: translateX(-50%);
+  transition: opacity 0.12s ease;
+}
+
+.home-controls .home-dots {
+  margin-bottom: 0;
+  display: flex;
+  align-items: center;
+}
+
+.ctrl-visible {
+  opacity: 1;
+  pointer-events: auto;
+}
+
+.ctrl-hidden {
+  opacity: 0;
+  pointer-events: none;
+}
+
+.home-search-entry {
+  width: 128rpx;
+  height: 56rpx;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0 10rpx;
+  box-sizing: border-box;
+  border-radius: 28rpx;
+  background: rgba(255, 255, 255, 0.62);
+  backdrop-filter: blur(20rpx);
+  -webkit-backdrop-filter: blur(20rpx);
+  border: 1rpx solid rgba(255, 255, 255, 0.58);
+  box-shadow: 0 4rpx 16rpx rgba(70, 70, 80, 0.06), inset 0 1rpx 2rpx rgba(255, 255, 255, 0.7);
+}
+
+.home-search-entry-hover {
+  background: rgba(255, 255, 255, 0.72);
+}
+
+.home-search-glass {
+  width: 18rpx;
+  height: 18rpx;
+  border: 2rpx solid #7C7C84;
+  border-radius: 50%;
+  box-sizing: content-box;
+  position: relative;
+  flex-shrink: 0;
+}
+
+.home-search-glass::after {
+  content: '';
+  position: absolute;
+  width: 11rpx;
+  height: 2rpx;
+  background: #7C7C84;
+  border-radius: 2rpx;
+  right: -8rpx;
+  bottom: -2rpx;
+  transform: rotate(45deg);
+}
+
+.home-search-text {
+  margin-left: 14rpx;
+  font-size: 24rpx;
+  color: #7C7C84;
+  letter-spacing: 1rpx;
+}
+
+.app-item {
+  position: relative;
+  width: 25%;
+  box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  margin-bottom: 42rpx;
+}
+
+.app-icon {
+  position: relative;
+  width: 116rpx;
+  height: 116rpx;
+  border-radius: 30rpx;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  box-shadow: 0 10rpx 20rpx rgba(60, 60, 72, 0.16), inset 0 2rpx 3rpx rgba(255, 255, 255, 0.38);
+  transition: transform 0.15s ease, filter 0.12s ease;
+  overflow: hidden;
+}
+
+/* 轻触反馈：像 iPhone 一样轻微压暗 + 缩小 */
+.app-item-hover .app-icon {
+  transform: scale(0.96);
+  filter: brightness(0.9);
+}
+
+.app-item-hover .app-icon::after {
+  content: '';
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: 0;
+  bottom: 0;
+  background: rgba(0, 0, 0, 0.08);
+  border-radius: inherit;
+  pointer-events: none;
+}
+
+/* 本地图标：铺满圆角容器 */
+.app-icon-img {
+  width: 100%;
+  height: 100%;
+  display: block;
+}
+
+.folder-mini-img {
+  width: 100%;
+  height: 100%;
+  display: block;
+  border-radius: 11rpx;
+}
+
+.folder-icon {
+  border: 1rpx solid rgba(120, 120, 130, 0.16);
+}
+
+.folder-glyphs {
+  width: 100%;
+  height: 100%;
+  display: flex;
+  flex-wrap: wrap;
+  align-content: center;
+  justify-content: center;
+  padding: 10rpx;
+  box-sizing: border-box;
+}
+
+.folder-mini {
+  width: 40rpx;
+  height: 40rpx;
+  margin: 4rpx;
+  border-radius: 11rpx;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 20rpx;
+  color: #FFFFFF;
+  font-weight: 500;
+  text-shadow: 0 1rpx 3rpx rgba(0, 0, 0, 0.12);
+}
+
+.app-glyph {
+  font-size: 48rpx;
+  color: #FFFFFF;
+  font-weight: 500;
+  text-shadow: 0 2rpx 6rpx rgba(0, 0, 0, 0.1);
+}
+
+.app-name {
+  margin-top: 14rpx;
+  max-width: 150rpx;
+  font-size: 22rpx;
+  color: #4C4C51;
+  text-align: center;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+/* 抖动动画：频率约为原来的两倍，摆幅减半 */
+.jiggling .app-icon {
+  animation: jiggle 0.13s infinite alternate ease-in-out;
+}
+
+@keyframes jiggle {
+  from { transform: rotate(-3deg); }
+  to   { transform: rotate(3deg); }
+}
+
+.drag-source .app-icon {
+  opacity: 0.28;
+}
+
+.drop-target .app-icon {
+  transform: scale(1.12);
+  box-shadow: 0 0 0 4rpx rgba(120, 150, 135, 0.5), 0 10rpx 20rpx rgba(60, 60, 72, 0.16);
+}
+
+/* 减号 */
+.minus {
+  position: absolute;
+  top: -6rpx;
+  left: 8rpx;
+  width: 40rpx;
+  height: 40rpx;
+  border-radius: 50%;
+  background: rgba(50, 50, 56, 0.92);
+  color: #FFFFFF;
+  font-size: 34rpx;
+  line-height: 36rpx;
+  text-align: center;
+  z-index: 6;
+  box-shadow: 0 2rpx 8rpx rgba(0, 0, 0, 0.24);
+}
+
+.empty {
+  position: relative;
+  text-align: center;
+  font-size: 26rpx;
+  color: #96969C;
+  padding: 60rpx 0 200rpx;
+}
+
+/* ---------- 拖拽浮层 ---------- */
+.drag-ghost {
+  position: fixed;
+  z-index: 80;
+  pointer-events: none;
+  transform: translate(-50%, -50%);
+}
+
+.drag-ghost .app-icon {
+  transform: scale(1.14);
+  box-shadow: 0 18rpx 36rpx rgba(50, 50, 60, 0.28);
+  opacity: 0.94;
+}
+
+.folder-ghost-label {
+  font-size: 20rpx;
+  color: #5A5A62;
+  font-weight: 500;
+}
+
+/* 拖到屏幕右缘时的新建桌面提示 */
+.edge-hint {
+  position: fixed;
+  right: 0;
+  top: 26%;
+  bottom: 26%;
+  width: 64rpx;
+  z-index: 90;
+  pointer-events: none;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: linear-gradient(90deg, rgba(214, 232, 222, 0), rgba(190, 216, 202, 0.88));
+  border-radius: 32rpx 0 0 32rpx;
+  box-shadow: -6rpx 0 24rpx rgba(90, 130, 110, 0.18);
+  writing-mode: vertical-rl;
+  letter-spacing: 4rpx;
+  font-size: 22rpx;
+  color: #5F7A6C;
+}
+
+/* ---------- 退出按钮 ---------- */
+/* 顶部左侧胶囊按钮：仿微信小程序右上角默认按钮，灰底白图标 */
+.top-actions {
+  position: fixed;
+  left: 28rpx;
+  z-index: 30;
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+}
+
+.round-btn {
+  position: relative;
+  width: 58rpx;
+  height: 58rpx;
+  margin-right: 16rpx;
+  border-radius: 50%;
+  background: rgba(88, 88, 94, 0.28);
+  backdrop-filter: blur(16rpx);
+  -webkit-backdrop-filter: blur(16rpx);
+  border: 1rpx solid rgba(255, 255, 255, 0.22);
+  box-shadow: 0 4rpx 16rpx rgba(40, 40, 48, 0.10), inset 0 1rpx 2rpx rgba(255, 255, 255, 0.14);
+}
+
+.round-btn-hover {
+  background: rgba(88, 88, 94, 0.42);
+}
+
+/* 最小化图标：竖向排列的三个点，和浮窗「···」一致 */
+.kebab-dots {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  transform: translate(-50%, -50%);
+  width: 6rpx;
+  height: 27rpx;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.kebab-dot {
+  width: 6rpx;
+  height: 6rpx;
+  border-radius: 50%;
+  background: #FFFFFF;
+  box-shadow: 0 1rpx 2rpx rgba(0, 0, 0, 0.18);
+}
+
+.plus-icon-h,
+.plus-icon-v {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  background: #FFFFFF;
+  border-radius: 3rpx;
+}
+
+.plus-icon-h {
+  width: 22rpx;
+  height: 3.6rpx;
+  transform: translate(-50%, -50%);
+}
+
+.plus-icon-v {
+  width: 3.6rpx;
+  height: 22rpx;
+  transform: translate(-50%, -50%);
+}
+
+/* ---------- Dock ---------- */
+.dock {
+  position: fixed;
+  left: 36rpx;
+  right: 36rpx;
+  /* 下移约半个图标：框顶位置不变、整体加高，框底略超出屏幕形成贴底效果 */
+  bottom: calc(-32rpx + env(safe-area-inset-bottom));
+  height: 190rpx;
+  background: rgba(255, 255, 255, 0.62);
+  backdrop-filter: blur(20rpx);
+  -webkit-backdrop-filter: blur(20rpx);
+  border: 1rpx solid rgba(255, 255, 255, 0.58);
+  border-radius: 72rpx;
+  display: flex;
+  align-items: center;
+  justify-content: space-around;
+  box-shadow: 0 12rpx 34rpx rgba(70, 70, 80, 0.12), inset 0 1rpx 2rpx rgba(255, 255, 255, 0.85);
+  z-index: 20;
+}
+
+.dock-item {
+  width: 22%;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+}
+
+.dock-item-hover .dock-icon {
+  transform: scale(0.94);
+  filter: brightness(0.9);
+}
+
+.dock-item-hover .dock-icon::after {
+  content: '';
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: 0;
+  bottom: 0;
+  background: rgba(0, 0, 0, 0.08);
+  border-radius: inherit;
+  pointer-events: none;
+}
+
+.dock-drop {
+  box-shadow: 0 0 0 4rpx rgba(120, 150, 135, 0.5), 0 12rpx 34rpx rgba(70, 70, 80, 0.16), inset 0 1rpx 2rpx rgba(255, 255, 255, 0.85);
+}
+
+.dock-item-target .dock-icon {
+  transform: scale(1.12);
+  box-shadow: 0 0 0 4rpx rgba(120, 150, 135, 0.5), 0 6rpx 14rpx rgba(60, 60, 72, 0.15);
+}
+
+.dock-icon {
+  position: relative;
+  width: 94rpx;
+  height: 94rpx;
+  border-radius: 25rpx;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  box-shadow: 0 6rpx 14rpx rgba(60, 60, 72, 0.15), inset 0 2rpx 3rpx rgba(255, 255, 255, 0.35);
+  transition: transform 0.15s ease;
+}
+
+.dock-glyph {
+  font-size: 40rpx;
+  color: #FFFFFF;
+  font-weight: 500;
+}
+
+.dock-icon-img {
+  width: 100%;
+  height: 100%;
+  display: block;
+  border-radius: 25rpx;
+}
+
+.dock-name {
+  margin-top: 8rpx;
+  font-size: 18rpx;
+  color: #626268;
+  max-width: 120rpx;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+/* ---------- 文件夹面板：iPhone 15 毛玻璃竖向弹层 ---------- */
+/* 统一弹层动效：快速淡入淡出（节点常驻，仅切换透明度） */
+.overlay {
+  transition: opacity 0.12s ease, visibility 0.12s ease;
+}
+
+.overlay-show {
+  opacity: 1;
+  visibility: visible;
+  pointer-events: auto;
+}
+
+.overlay-hide {
+  opacity: 0;
+  visibility: hidden;
+  pointer-events: none;
+}
+
+.folder-mask {
+  position: fixed;
+  top: 0;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  background: rgba(30, 30, 36, 0.32);
+  backdrop-filter: blur(12rpx);
+  -webkit-backdrop-filter: blur(12rpx);
+  z-index: 60;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.folder-panel {
+  width: 600rpx;
+  height: 78vh;
+  max-height: 880rpx;
+  box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  padding: 42rpx 22rpx 28rpx;
+  background: rgba(249, 249, 251, 0.70);
+  backdrop-filter: blur(40rpx);
+  -webkit-backdrop-filter: blur(40rpx);
+  border-radius: 56rpx;
+  border: 1rpx solid rgba(255, 255, 255, 0.66);
+  box-shadow: 0 32rpx 90rpx rgba(20, 20, 30, 0.26), inset 0 2rpx 2rpx rgba(255, 255, 255, 0.7);
+  overflow: hidden;
+}
+
+.folder-name-input {
+  width: 100%;
+  height: 76rpx;
+  line-height: 76rpx;
+  text-align: center;
+  font-size: 34rpx;
+  font-weight: 600;
+  color: #2F2F33;
+  background: transparent;
+  flex-shrink: 0;
+}
+
+.folder-swiper {
+  width: 100%;
+  flex: 1;
+  min-height: 0;
+}
+
+.folder-grid {
+  width: 100%;
+  height: 100%;
+  display: flex;
+  flex-wrap: wrap;
+  align-content: flex-start;
+  justify-content: flex-start;
+  padding: 20rpx 18rpx;
+  box-sizing: border-box;
+}
+
+.folder-item {
+  position: relative;
+  width: 33.333%;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  margin-bottom: 38rpx;
+}
+
+.folder-item .app-icon {
+  width: 118rpx;
+  height: 118rpx;
+  border-radius: 30rpx;
+}
+
+.folder-item .app-glyph {
+  font-size: 46rpx;
+}
+
+.folder-item .app-name {
+  margin-top: 12rpx;
+  max-width: 160rpx;
+}
+
+.folder-bottom {
+  width: 100%;
+  min-height: 104rpx;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: flex-end;
+  flex-shrink: 0;
+}
+
+.page-dots {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  margin-bottom: 16rpx;
+}
+
+.page-dot {
+  width: 12rpx;
+  height: 12rpx;
+  border-radius: 6rpx;
+  background: rgba(90, 90, 100, 0.22);
+  margin: 0 8rpx;
+  transition: width 0.2s ease, background 0.2s ease;
+}
+
+.page-dot.active {
+  width: 28rpx;
+  background: rgba(80, 80, 88, 0.78);
+}
+
+/* ---------- 编辑态图标设置面板：同款 iPhone 毛玻璃风格 ---------- */
+.setting-panel {
+  width: 620rpx;
+  max-height: 86vh;
+  box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+  padding: 44rpx 40rpx 36rpx;
+  background: rgba(249, 249, 251, 0.72);
+  backdrop-filter: blur(40rpx);
+  -webkit-backdrop-filter: blur(40rpx);
+  border-radius: 52rpx;
+  border: 1rpx solid rgba(255, 255, 255, 0.68);
+  box-shadow: 0 32rpx 90rpx rgba(20, 20, 30, 0.26), inset 0 2rpx 2rpx rgba(255, 255, 255, 0.7);
+  overflow-y: auto;
+}
+
+.setting-title {
+  font-size: 32rpx;
+  font-weight: 600;
+  color: #333338;
+  text-align: center;
+}
+
+.setting-subtitle {
+  font-size: 23rpx;
+  color: #9A9AA0;
+  text-align: center;
+  margin-top: 8rpx;
+  margin-bottom: 28rpx;
+}
+
+.setting-label {
+  font-size: 23rpx;
+  color: #6E6E74;
+  margin: 20rpx 0 12rpx;
+}
+
+.setting-appid-row {
+  display: flex;
+  align-items: stretch;
+}
+
+.setting-appid-input {
+  flex: 1;
+  height: 76rpx;
+  padding: 0 20rpx;
+  box-sizing: border-box;
+  font-size: 25rpx;
+  color: #333338;
+  background: rgba(255, 255, 255, 0.62);
+  border: 1rpx solid rgba(255, 255, 255, 0.72);
+  border-radius: 20rpx;
+}
+
+.setting-ph {
+  color: #B0B0B6;
+}
+
+.setting-btn {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  margin-left: 12rpx;
+  padding: 0 26rpx;
+  font-size: 25rpx;
+  color: #5E7A6A;
+  background: rgba(255, 255, 255, 0.72);
+  border: 1rpx solid rgba(255, 255, 255, 0.8);
+  border-radius: 20rpx;
+}
+
+.setting-btn-hover {
+  background: rgba(255, 255, 255, 0.95);
+}
+
+.setting-help {
+  font-size: 22rpx;
+  color: #63806F;
+  margin-top: 14rpx;
+}
+
+.setting-steps {
+  margin-top: 16rpx;
+  padding: 20rpx 22rpx;
+  background: rgba(126, 146, 164, 0.10);
+  border-radius: 18rpx;
+  display: flex;
+  flex-direction: column;
+}
+
+.setting-step-line {
+  font-size: 22rpx;
+  color: #6C6C72;
+  line-height: 1.7;
+  margin-bottom: 8rpx;
+}
+
+.setting-step-warn {
+  color: #A07A70;
+}
+
+.setting-icon-row {
+  display: flex;
+  align-items: center;
+  margin-top: 4rpx;
+}
+
+.setting-icon-preview {
+  width: 84rpx;
+  height: 84rpx;
+  border-radius: 22rpx;
+  background: rgba(255, 255, 255, 0.62);
+  border: 1rpx solid rgba(255, 255, 255, 0.8);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  overflow: hidden;
+  flex-shrink: 0;
+}
+
+.setting-icon-img {
+  width: 100%;
+  height: 100%;
+  display: block;
+}
+
+.setting-icon-ph {
+  font-size: 22rpx;
+  color: #B0B0B6;
+}
+
+.setting-icon-pick,
+.setting-icon-clear {
+  height: 76rpx;
+  margin-left: 16rpx;
+}
+
+.setting-icon-clear {
+  color: #A07A70;
+}
+
+.setting-glyph-input {
+  width: 160rpx;
+  height: 84rpx;
+  text-align: center;
+  font-size: 40rpx;
+  color: #333338;
+  background: rgba(255, 255, 255, 0.62);
+  border: 1rpx solid rgba(255, 255, 255, 0.72);
+  border-radius: 20rpx;
+}
+
+.setting-swatches {
+  display: flex;
+  flex-wrap: wrap;
+}
+
+.setting-swatch {
+  position: relative;
+  width: 84rpx;
+  height: 84rpx;
+  margin: 0 18rpx 18rpx 0;
+  border-radius: 24rpx;
+  box-sizing: border-box;
+  border: 4rpx solid rgba(255, 255, 255, 0.5);
+  box-shadow: 0 4rpx 12rpx rgba(70, 70, 80, 0.12);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.setting-swatch.selected {
+  border: 6rpx solid #3E6B54;
+  box-shadow: 0 0 0 5rpx rgba(62, 107, 84, 0.42), 0 6rpx 18rpx rgba(40, 70, 52, 0.30);
+  transform: scale(1.06);
+}
+
+.swatch-check {
+  font-size: 40rpx;
+  font-weight: 700;
+  color: #FFFFFF;
+  line-height: 1;
+  text-shadow: 0 2rpx 6rpx rgba(0, 0, 0, 0.35);
+}
+
+.setting-save {
+  margin-top: 34rpx;
+  height: 84rpx;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 28rpx;
+  color: #FFFFFF;
+  letter-spacing: 2rpx;
+  background: rgba(88, 88, 94, 0.28);
+  border-radius: 42rpx;
+}
+
+.setting-save-hover {
+  background: rgba(88, 88, 94, 0.42);
+}
+
+/* ---------- 浮窗引导弹层：同款毛玻璃风格 ---------- */
+.guide-mask {
+  position: fixed;
+  top: 0;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  background: rgba(28, 28, 34, 0.32);
+  backdrop-filter: blur(12rpx);
+  -webkit-backdrop-filter: blur(12rpx);
+  z-index: 100;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.guide-card {
+  width: 600rpx;
+  box-sizing: border-box;
+  padding: 48rpx 42rpx 40rpx;
+  background: rgba(249, 249, 251, 0.72);
+  backdrop-filter: blur(40rpx);
+  -webkit-backdrop-filter: blur(40rpx);
+  border-radius: 52rpx;
+  border: 1rpx solid rgba(255, 255, 255, 0.66);
+  box-shadow: 0 28rpx 80rpx rgba(20, 20, 30, 0.24), inset 0 2rpx 2rpx rgba(255, 255, 255, 0.7);
+}
+
+.guide-title {
+  display: block;
+  text-align: center;
+  font-size: 36rpx;
+  font-weight: 600;
+  color: #2F2F33;
+}
+
+.guide-step {
+  display: flex;
+  align-items: center;
+  margin-top: 32rpx;
+}
+
+.guide-step-num {
+  width: 48rpx;
+  height: 48rpx;
+  line-height: 48rpx;
+  text-align: center;
+  border-radius: 50%;
+  background: rgba(100, 108, 118, 0.12);
+  color: #66666E;
+  font-size: 25rpx;
+  flex-shrink: 0;
+}
+
+.guide-step-desc {
+  flex: 1;
+  margin-left: 20rpx;
+  font-size: 26rpx;
+  color: #55555C;
+  line-height: 1.5;
+}
+
+.guide-tip {
+  margin-top: 32rpx;
+  padding: 20rpx 24rpx;
+  background: rgba(126, 146, 164, 0.12);
+  border-radius: 20rpx;
+  font-size: 23rpx;
+  color: #6C6C72;
+  line-height: 1.6;
+}
+
+.guide-ok {
+  margin-top: 36rpx;
+  height: 88rpx;
+  background: rgba(88, 88, 94, 0.28);
+  color: #FFFFFF;
+  border-radius: 44rpx;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 28rpx;
+  letter-spacing: 2rpx;
+}
+
+.guide-ok-hover {
+  background: rgba(88, 88, 94, 0.42);
+}
+
+/* ---------- 自定义底部操作菜单：与弹层同款毛玻璃底色 ---------- */
+.action-mask {
+  position: fixed;
+  top: 0;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  background: rgba(30, 30, 36, 0.32);
+  backdrop-filter: blur(12rpx);
+  -webkit-backdrop-filter: blur(12rpx);
+  z-index: 110;
+  display: flex;
+  align-items: flex-end;
+  justify-content: center;
+  padding: 0 24rpx calc(24rpx + env(safe-area-inset-bottom));
+  box-sizing: border-box;
+}
+
+.action-panel {
+  width: 100%;
+  box-sizing: border-box;
+  padding: 14rpx;
+  background: rgba(249, 249, 251, 0.70);
+  backdrop-filter: blur(40rpx);
+  -webkit-backdrop-filter: blur(40rpx);
+  border-radius: 44rpx;
+  border: 1rpx solid rgba(255, 255, 255, 0.66);
+  box-shadow: 0 32rpx 90rpx rgba(20, 20, 30, 0.26), inset 0 2rpx 2rpx rgba(255, 255, 255, 0.7);
+  overflow: hidden;
+}
+
+.action-item,
+.action-cancel {
+  height: 96rpx;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 30rpx;
+  color: #3C3C42;
+  letter-spacing: 2rpx;
+  border-radius: 32rpx;
+}
+
+.action-item-danger {
+  color: #C0695B;
+}
+
+.action-item-hover {
+  background: rgba(120, 120, 128, 0.14);
+}
+
+.action-cancel {
+  margin-top: 10rpx;
+  height: 92rpx;
+  font-size: 28rpx;
+  color: #6A6A70;
+  background: rgba(255, 255, 255, 0.5);
+  border: 1rpx solid rgba(255, 255, 255, 0.6);
+}
+
+.action-cancel-hover {
+  background: rgba(255, 255, 255, 0.72);
+}

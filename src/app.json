@@ -1,0 +1,26 @@
+{
+  "pages": [
+    "pages/index/index"
+  ],
+  "window": {
+    "navigationStyle": "custom",
+    "backgroundColor": "#EAE6DD",
+    "backgroundColorTop": "#F6F3ED",
+    "backgroundColorBottom": "#DEE4E0",
+    "backgroundTextStyle": "dark"
+  },
+  "navigateToMiniProgramAppIdList": [
+    "wx0000000000000001",
+    "wx0000000000000002",
+    "wx0000000000000003",
+    "wx0000000000000004",
+    "wx0000000000000005",
+    "wx0000000000000006",
+    "wx0000000000000007",
+    "wx0000000000000008",
+    "wx0000000000000009",
+    "wx32431e4d2e38cc7b"
+  ],
+  "style": "v2",
+  "sitemapLocation": "sitemap.json"
+}
