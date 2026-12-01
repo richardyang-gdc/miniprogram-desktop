@@ -14,8 +14,8 @@ const {
 
 const MOVE_TOLERANCE = 8;
 const MAX_DOCK = 4;
-const EDGE_THRESHOLD = 48;
-const PAGE_SWITCH_RATIO = 0.22;
+// 切桌面只认屏幕左右边缘的窄条；不再用相对位移判定，避免操作边缘图标就误切
+const EDGE_BAND = 20;
 const FOLDER_PAGE_SIZE = 9;
 
 // 编辑态图标设置：可选色块（渐变起止色成对）
@@ -129,11 +129,15 @@ Page({
     homeHeight: 520,
     keyword: '',
     pages: [[]],
+    // 拖拽期间当前页的预览顺序（实时让位），非拖拽时为 null
+    previewPage: null,
     items: [],
     currentPage: 0,
     visibleItems: [],
     dockIds: [],
     dockApps: [],
+    // Dock 拖拽期间的预览顺序（实时让位），非拖拽时为 null
+    previewDock: null,
     editing: false,
     dragIndex: -1,
     dragItem: null,
@@ -153,6 +157,10 @@ Page({
     folder: null,
     folderPages: [[]],
     folderCurrent: 0,
+    // 文件夹内拖拽时当前页的预览顺序（实时让位），非拖拽时为 null
+    previewFolder: null,
+    // 图标被拖出文件夹面板（面板淡出，露出桌面落点）
+    folderDragOut: false,
     folderFocus: false,
     folderEditing: false,
     showGuide: false,
@@ -277,6 +285,14 @@ Page({
       .boundingClientRect((rects) => {
         this._dockItemRects = rects || [];
       })
+      .select('.folder-panel')
+      .boundingClientRect((rect) => {
+        this._folderPanelRect = rect || null;
+      })
+      .selectAll('.folder-grid-active .folder-item')
+      .boundingClientRect((rects) => {
+        this._folderItemRects = rects || [];
+      })
       .exec();
   },
 
@@ -363,9 +379,13 @@ Page({
     const t = e.touches && e.touches[0];
     if (!t) return;
     this._homeSwipe = { x: t.clientX, y: t.clientY, time: Date.now() };
+    // 空白处 1 秒长按进入编辑态
+    const that = this;
+    this._startLongPress(function () { that.onGridLongPress(); });
   },
 
   onHomeTouchEnd(e) {
+    this._cancelLongPress();
     const s = this._homeSwipe;
     this._homeSwipe = null;
     if (!s || this.data.searchOpen || this.data.editing || this.data.dragging) return;
@@ -381,6 +401,7 @@ Page({
   },
 
   onHomeTouchCancel() {
+    this._cancelLongPress();
     this._homeSwipe = null;
   },
 
@@ -407,6 +428,15 @@ Page({
     this._searchSwipe = null;
   },
 
+  // 搜索页图标 1 秒长按进入编辑态
+  onSearchItemTouchStart() {
+    const that = this;
+    this._startLongPress(function () { that.onItemLongPress(); });
+  },
+  onSearchItemTouchEnd() {
+    this._cancelLongPress();
+  },
+
   // 滑动时短暂显示页码点，1 秒后恢复搜索图标
   _flashDots() {
     if (this._dotsTimer) clearTimeout(this._dotsTimer);
@@ -416,8 +446,26 @@ Page({
     }, 1000);
   },
 
+  // 系统 longpress 固定约 500ms 且不可配时长，改用 1000ms 定时器实现长按。
+  // touchmove（拖动或翻页）与 touchend 都会取消，避免误触发。
+  _startLongPress(fn) {
+    this._cancelLongPress();
+    this._longPressTimer = setTimeout(() => {
+      this._longPressTimer = null;
+      this._longPressFired = true;
+      if (typeof fn === 'function') fn();
+    }, 1000);
+  },
+  _cancelLongPress() {
+    if (this._longPressTimer) {
+      clearTimeout(this._longPressTimer);
+      this._longPressTimer = null;
+    }
+  },
+
   onUnload() {
     if (this._dotsTimer) clearTimeout(this._dotsTimer);
+    this._cancelLongPress();
   },
 
   // ---------- 编辑模式 ----------
@@ -455,6 +503,10 @@ Page({
   },
 
   onSwiperChange(e) {
+    // 拖拽切桌面时视图完全由 touchmove 里的 currentPage 驱动（所见即所得）。
+    // 若此时让 swiper 的 change 回写，动画过渡值会把 currentPage 拉回原始页，
+    // 造成「图标已经拖到邻页、界面却始终显示原桌面」。松手后 dragging=false，正常同步。
+    if (this.data.dragging) return;
     const that = this;
     this.setData({ currentPage: Number(e.detail.current) || 0 }, function () {
       that.measureRects();
@@ -579,11 +631,19 @@ Page({
       moved: false,
       targetPage: this.data.currentPage,
       switchX: touch.clientX,
-      lastSwitchAt: 0
+      lastSwitchAt: 0,
+      edgeArmed: false
     };
     this._dragTargetPage = this.data.currentPage;
     this._lastDragPoint = { x: touch.clientX, y: touch.clientY };
+    // 让位排序基准：记录真实顺序，预览只在渲染层重排，不改真实数据
+    this._previewBase = (this.data.pages[this.data.currentPage] || []).slice();
+    this._previewPage = null;
+    this._previewSlot = -1;
     this.measureRects();
+    // 1 秒长按进入编辑态（替代系统固定的 ~500ms longpress）
+    const that = this;
+    this._startLongPress(function () { that.onItemLongPress(); });
   },
 
   onItemTouchMove(e) {
@@ -597,11 +657,43 @@ Page({
     // 原来的 160ms + 8px 门槛会让长按后的第一段移动被吞掉，导致合并/排序失效。
     if (!start.moved) {
       const distance = Math.sqrt(dx * dx + dy * dy);
+
+      // 非编辑态的水平滑动 = 翻桌面手势，不是拖动、更不该进编辑态。
+      // 判定放在时间/距离门槛之前：快速轻滑也能立即响应；一旦判定为滑动，
+      // 整段手势都只做翻页，绝不再落入下方拖拽分支把 editing 置为 true。
+      if (!this.data.editing && !this._itemDidLongPress && !start.swiped) {
+        const horizontal = Math.abs(dx) >= 24 && Math.abs(dx) > Math.abs(dy) * 1.2;
+        if (horizontal) {
+          this._cancelLongPress();
+          start.swiped = true;
+          const count = this.data.pages.length;
+          const page = this.data.currentPage + (dx < 0 ? 1 : -1);
+          if (page >= 0 && page < count) {
+            this._dragTargetPage = page;
+            start.targetPage = page;
+            this.setData({ currentPage: page }, () => { this.measureRects(); this._flashDots(); });
+            if (wx.vibrateShort) wx.vibrateShort({ type: 'light' });
+          }
+          return;
+        }
+        // 非编辑态的向下滑动 = 进入搜索（与桌面空白处向下手势一致）
+        if (dy >= 24 && dy > Math.abs(dx) * 1.2) {
+          this._cancelLongPress();
+          start.swiped = true;
+          start.swipeDown = true;
+          return;
+        }
+      }
+      // 已判定为翻页/下滑手势：整段保持手势语义，避免滑到一半变成拖动/编辑
+      if (start.swiped) return;
+
       const minDistance = this._itemDidLongPress ? 3 : MOVE_TOLERANCE;
       const minTime = this._itemDidLongPress ? 0 : 160;
       if (distance < minDistance || Date.now() - start.time < minTime) return;
+
       start.moved = true;
       start.switchX = touch.clientX;
+      this._cancelLongPress();
       if (wx.vibrateShort) wx.vibrateShort({ type: 'light' });
     }
     // 保存最后一次有效落点：touchend/touchcancel 坐标异常时用它兜底
@@ -609,25 +701,24 @@ Page({
 
     const now = Date.now();
     const pageCount = this.data.pages.length;
-    const threshold = Math.max(48, this._windowWidth * PAGE_SWITCH_RATIO);
     let target = start.targetPage;
     const overDock = this._pointInRect(touch, this._dockRect);
     const dockIdx = overDock ? this._dockIndexAt(touch) : -1;
 
-    // 按住不放时左右拖动切桌面；拖到 Dock 上方时只处理 Dock 落点，不切页
-    if (!overDock && now - start.lastSwitchAt > 260) {
-      if (touch.clientX >= this._windowWidth - EDGE_THRESHOLD) {
-        target = pageCount; // 虚拟的“新桌面”
+    // 切桌面（所见即所得）：只认屏幕左右边缘窄条。
+    // 起拖时若手指本就在边缘（边缘图标），必须先进入中间区才武装，避免轻轻一动误切；
+    // 武装后不再要求回中间——配合时间节流即可在邻页间不松手来回切换、并可连续翻页。
+    const width = this._windowWidth || 375;
+    const inLeftBand = touch.clientX <= EDGE_BAND;
+    const inRightBand = touch.clientX >= width - EDGE_BAND;
+    if (!inLeftBand && !inRightBand) start.edgeArmed = true;
+    if (!overDock && start.edgeArmed && now - start.lastSwitchAt > 260) {
+      if (inLeftBand && target > 0) {
+        target -= 1;
         start.lastSwitchAt = now;
-        start.switchX = touch.clientX;
-      } else if (touch.clientX - start.switchX > threshold) {
-        target = Math.min(target + 1, pageCount);
+      } else if (inRightBand && target < pageCount) {
+        target += 1;
         start.lastSwitchAt = now;
-        start.switchX = touch.clientX;
-      } else if (start.switchX - touch.clientX > threshold) {
-        target = Math.max(target - 1, 0);
-        start.lastSwitchAt = now;
-        start.switchX = touch.clientX;
       }
     }
     start.targetPage = target;
@@ -635,29 +726,85 @@ Page({
 
     const shownPage = Math.min(target, pageCount - 1);
     const pageChanged = !overDock && shownPage !== this.data.currentPage;
+    const selfGridIndex = start.source === 'grid' ? start.index : -1;
     const dragItem = start.source === 'dock'
       ? (this.data.dockApps[start.dockIndex] || null)
       : ((this.data.pages[start.page] || [])[start.index] || null);
+
+    // 覆盖合并（浮层图标压住目标图标）优先；否则按左右半边让位排序。
+    // 判定用浮层图标中心（judge），与用户看到的位置一致；_rects 是真实顺序槽位，全程稳定。
+    // 关键：只有停在起始页时才做同页合并/让位判定。切到邻页后 _rects 已更新为新页、
+    // 而 start.index / _previewBase 仍是起始页，若继续判定会错位；跨页落点交给 touchend。
+    const onSourcePage = !overDock && target === start.page && selfGridIndex >= 0;
+    const judge = this._judgePoint(touch.clientX, touch.clientY);
+    const baseIds = (this._previewBase || []).map(function (it) { return it.id; });
+    const cover = onSourcePage
+      ? this._findCoverIndex(judge.x, judge.y, start.id, baseIds, this._rects)
+      : -1;
+    let dropIndex = -1;
+    let previewPage = this.data.previewPage;
+    if (cover < 0 && onSourcePage) {
+      // 边缘/空白：按插入槽位让位。只在槽位变化时重算预览，减少 setData 开销。
+      dropIndex = this._findDropIndex(judge.x, judge.y, selfGridIndex);
+      if (dropIndex !== this._previewSlot) {
+        this._previewSlot = dropIndex;
+        const arr = (this._previewBase || []).slice();
+        const mi = indexOfId(arr, start.id);
+        if (mi >= 0) {
+          const movedItem = arr.splice(mi, 1)[0];
+          arr.splice(Math.max(0, Math.min(dropIndex, arr.length)), 0, movedItem);
+          previewPage = arr;
+        }
+      }
+    } else {
+      // 覆盖合并 / 切页 / Dock：回到真实顺序，不留预览
+      this._previewSlot = -1;
+      previewPage = null;
+    }
+    const previewChanged = (previewPage || null) !== (this.data.previewPage || null);
+
+    // Dock 让位：从 Dock 起拖且手指仍在 Dock 区时，按左右半边实时重排 Dock 预览。
+    // 从桌面拖入 Dock 时不做让位预览，保留原有的「合并 / 加入常用」语义。
+    let dockPreview = null;
+    if (overDock && start.source === 'dock' && this._dockBase) {
+      const dSlot = this._findDockDropIndex(touch.clientX, touch.clientY, start.dockIndex);
+      if (dSlot !== this._dockSlot) {
+        this._dockSlot = dSlot;
+        const arr = this._dockBase.slice();
+        const mi = indexOfId(arr, start.id);
+        if (mi >= 0) {
+          const moved = arr.splice(mi, 1)[0];
+          arr.splice(Math.max(0, Math.min(dSlot, arr.length)), 0, moved);
+          dockPreview = arr;
+        }
+      } else {
+        dockPreview = this._dockPreview;
+      }
+    } else {
+      this._dockSlot = -1;
+    }
+    this._dockPreview = dockPreview;
+
     const patch = {
       dragging: true,
       // 仿 iPhone：一旦拖动就进入抖动编辑态，桌面与文件夹同步
       editing: true,
       folderEditing: true,
-      dragIndex: start.source === 'grid' ? start.index : -1,
+      dragIndex: selfGridIndex,
       dragItem: dragItem,
       dragX: touch.clientX,
       dragY: touch.clientY,
-      dropIndex: (!overDock && !pageChanged)
-        ? this._findDropIndex(touch.clientX, touch.clientY, start.source === 'grid' ? start.index : -1)
-        : -1,
-      hitIndex: (!overDock && !pageChanged)
-        ? this._findHitIndex(touch.clientX, touch.clientY, start.source === 'grid' ? start.index : -1)
-        : -1,
+      dropIndex: dropIndex,
+      hitIndex: cover,
       dockDrop: overDock,
-      dockDropIndex: dockIdx,
+      // 让位时预览空位本身就是反馈，不再高亮目标；仅覆盖合并时高亮
+      dockDropIndex: overDock && !dockPreview ? dockIdx : -1,
       edgeHint: !overDock && target >= pageCount,
       homeHeight: this._calcHomeHeight(true)
     };
+    this._previewPage = previewPage;
+    if (previewChanged) patch.previewPage = previewPage;
+    if ((dockPreview || null) !== (this.data.previewDock || null)) patch.previewDock = dockPreview;
     if (pageChanged) patch.currentPage = shownPage;
 
     const that = this;
@@ -670,8 +817,9 @@ Page({
   },
 
   // 返回“插入槽位”：0..items.length，表示松手后图标应插到第几个位置。
-  // 用最近的图标格子判断，空白区域也会落到最近槽位，和 iPhone 的自动排列一致。
-  _findDropIndex(clientX, clientY, selfIndex) {
+  // 判定点用浮层中心(judge)。按列几何判断：浮层在某图标中心线的左半边→让出左侧位置，
+  // 右半边→让出右侧位置；行间/空白则落到最近的槽位。
+  _findDropIndex(judgeX, judgeY, selfIndex) {
     const rects = this._rects || [];
     if (!rects.length) return -1;
 
@@ -683,7 +831,7 @@ Page({
       if (!r) continue;
       const cx = (r.left + r.right) / 2;
       const cy = (r.top + r.bottom) / 2;
-      const dist = (clientX - cx) * (clientX - cx) + (clientY - cy) * (clientY - cy);
+      const dist = (judgeX - cx) * (judgeX - cx) + (judgeY - cy) * (judgeY - cy);
       if (dist < minDist) {
         minDist = dist;
         nearest = i;
@@ -693,15 +841,38 @@ Page({
 
     const r = rects[nearest];
     const cx = (r.left + r.right) / 2;
-    const cy = (r.top + r.bottom) / 2;
-    const halfW = Math.max(12, (r.right - r.left) / 3);
-    let after = false;
-    if (clientX > cx + halfW) after = true;
-    else if (clientX < cx - halfW) after = false;
-    else after = clientY > cy;
+    // 左半边 → 插到该图标之前（让出左边位置）；右半边 → 插到其后（让出右边位置）
+    const after = judgeX > cx;
 
     let slot = nearest + (after ? 1 : 0);
     // 被拖动的图标本身占位：插入槽位越过自己时要抵消一位
+    if (selfIndex >= 0 && slot > selfIndex) slot -= 1;
+    const maxSlot = selfIndex >= 0 ? rects.length - 1 : rects.length;
+    return Math.max(0, Math.min(slot, maxSlot));
+  },
+
+  // Dock 横向让位：返回 0..dockApps.length 的插入槽位。
+  // 判定用手指原始触点（浮层显示在手指上方，judge 点会落到 Dock 外面，不能用于 Dock）。
+  // 浮层中心在某图标左半边→插到它之前（让出左边位置），右半边→插到它之后。
+  _findDockDropIndex(clientX, clientY, selfIndex) {
+    const rects = this._dockItemRects || [];
+    if (!rects.length) return -1;
+    let nearest = -1;
+    let minDist = Infinity;
+    for (let i = 0; i < rects.length; i++) {
+      if (i === selfIndex) continue;
+      const r = rects[i];
+      if (!r) continue;
+      const cx = (r.left + r.right) / 2;
+      const cy = (r.top + r.bottom) / 2;
+      const dist = (clientX - cx) * (clientX - cx) + (clientY - cy) * (clientY - cy);
+      if (dist < minDist) { minDist = dist; nearest = i; }
+    }
+    if (nearest < 0) return rects.length;
+    const r = rects[nearest];
+    const cx = (r.left + r.right) / 2;
+    let slot = nearest + (clientX > cx ? 1 : 0);
+    // 被拖图标本身占一个位：插入槽位越过自己时抵消一位
     if (selfIndex >= 0 && slot > selfIndex) slot -= 1;
     const maxSlot = selfIndex >= 0 ? rects.length - 1 : rects.length;
     return Math.max(0, Math.min(slot, maxSlot));
@@ -751,6 +922,36 @@ Page({
     return best;
   },
 
+  // 浮层已居中于手指触点（translate(-50%,-50%)），判定坐标就是触点本身。
+  // 保留此方法作为统一入口，便于后续微调浮层偏移时只改一处。
+  _judgePoint(clientX, clientY) {
+    return { x: clientX, y: clientY };
+  },
+
+  // 浮层图标是否「重叠覆盖」在某个图标上（覆盖=合并，否则=让位排序）。
+  // 判定点用浮层中心(judge)，与用户看到的位置一致；重叠区放宽到图标中心 48%，
+  // 让合并更容易触发。ids 为真实顺序，rects 为真实槽位几何。
+  _findCoverIndex(judgeX, judgeY, selfId, ids, rects) {
+    const list = rects || [];
+    let best = -1;
+    let bestDist = Infinity;
+    for (let i = 0; i < list.length; i++) {
+      const r = list[i];
+      if (!r || (ids && ids[i] === selfId)) continue;
+      const w = r.right - r.left;
+      const iconH = Math.min(w, (r.bottom - r.top) * 0.62);
+      const cx = (r.left + r.right) / 2;
+      const cy = r.top + iconH / 2;
+      const nx = Math.abs(judgeX - cx) / (w * 0.48);
+      const ny = Math.abs(judgeY - cy) / (iconH * 0.48);
+      if (nx <= 1 && ny <= 1) {
+        const d = nx * nx + ny * ny;
+        if (d < bestDist) { bestDist = d; best = i; }
+      }
+    }
+    return best;
+  },
+
   // tap 被微小 touchmove 抑制时的兜底：延迟让真实 tap 先走，不再额外弹确认框
   _handleTouchTapFallback(id) {
     setTimeout(() => {
@@ -775,9 +976,18 @@ Page({
       moved: false,
       targetPage: this.data.currentPage,
       switchX: touch.clientX,
-      lastSwitchAt: 0
+      lastSwitchAt: 0,
+      edgeArmed: false
     };
     this._dragTargetPage = this.data.currentPage;
+    // Dock 让位基准：真实顺序快照，预览只在渲染层重排
+    this._dockBase = (this.data.dockApps || []).slice();
+    this._dockPreview = null;
+    this._dockSlot = -1;
+    this.measureRects();
+    // 1 秒长按进入编辑态（与桌面一致）
+    const that = this;
+    this._startLongPress(function () { that.onItemLongPress(); });
   },
 
   onDockTouchMove(e) {
@@ -789,8 +999,8 @@ Page({
   },
 
   // 同页松手结算：重新取当前页图标矩形后判定落点，避免 rects 过期导致合并失效。
-  // 命中另一个图标 → 合并（目标为文件夹则加入；两个普通图标则新建文件夹并命名）；
-  // 落在空白 → 按插入槽位自由排序。全程用对象引用，不受 splice 索引变化影响。
+  // 高重叠覆盖另一个图标 → 合并；落在边缘/空白 → 采用拖拽中实时预览的让位顺序。
+  // 全程用对象引用/id，不受 splice 索引变化影响。
   _finishSamePage(start, point, pages, reset, fromPage, fromIndex, ids) {
     const finalize = (rects) => {
       const page = pages[fromPage] || [];
@@ -800,8 +1010,12 @@ Page({
         return;
       }
 
-      const hit = this._findDropTarget(point.x, point.y, start.id, ids, rects);
-      const hitItem = hit >= 0 && hit !== fromIndex ? page[hit] : null;
+      // 与 touchmove 自洽：预览只改渲染顺序，槽位几何(_rects)和基准 ids 都是真实顺序，
+      // 用浮层中心的最终坐标重算 cover，避免用预览顺序的 rects 配真实 ids 造成错位。
+      const judgeEnd = this._judgePoint(point.x, point.y);
+      const baseIds = (this._previewBase || page).map(function (it) { return it.id; });
+      const cover = this._findCoverIndex(judgeEnd.x, judgeEnd.y, start.id, baseIds, this._rects);
+      const hitItem = cover >= 0 && cover !== fromIndex ? page[cover] : null;
       let newFolder = null;
       let changed = false;
 
@@ -840,8 +1054,16 @@ Page({
           newFolder = moved;
           changed = true;
         }
+      } else if (this._previewPage && this._previewPage.length) {
+        // 边缘/空白：直接采用拖拽中实时预览的让位顺序（所见即所得）
+        const idsNow = this._previewPage.map(function (it) { return it.id; });
+        const same = idsNow.length === page.length && idsNow.every(function (id, i) { return page[i].id === id; });
+        if (!same) {
+          pages[fromPage] = this._previewPage.slice();
+          changed = true;
+        }
       } else if (this.data.dropIndex >= 0) {
-        // 空白区域：自由排序
+        // 兜底：无预览时用最后槽位排序
         const insertAt = this.data.dropIndex;
         page.splice(fromIndex, 1);
         const dest = Math.max(0, Math.min(insertAt, page.length));
@@ -884,6 +1106,8 @@ Page({
       dragging: false,
       dragIndex: -1,
       dragItem: null,
+      previewPage: null,
+      previewDock: null,
       dropIndex: -1,
       hitIndex: -1,
       dockDrop: false,
@@ -891,9 +1115,30 @@ Page({
       edgeHint: false,
       homeHeight: this._calcHomeHeight(this.data.editing)
     };
+    this._previewBase = null;
+    this._previewPage = null;
+    this._previewSlot = -1;
+    const dockPreviewFinal = this._dockPreview;
+    this._dockBase = null;
+    this._dockPreview = null;
+    this._dockSlot = -1;
+    this._cancelLongPress();
+    if (start && start.swiped) this._itemSwipedAt = Date.now();
+    // 图标上向下滑动：与桌面空白处一致进入搜索
+    if (start && start.swipeDown && !this.data.searchOpen && !this.data.editing) {
+      const dy = point.y - start.y;
+      const dx = point.x - start.x;
+      if (dy > 60 && dy > Math.abs(dx) * 1.2 && Date.now() - start.time < 1200) {
+        if (wx.vibrateShort) wx.vibrateShort({ type: 'light' });
+        this.setData(reset);
+        this.openSearch();
+        return;
+      }
+    }
     if (!start || !start.moved) {
       this.setData(reset);
-      if (start && !this._itemDidLongPress) this._handleTouchTapFallback(start.id);
+      // 水平翻页手势不算点击，避免误跳转
+      if (start && !this._itemDidLongPress && !start.swiped) this._handleTouchTapFallback(start.id);
       return;
     }
 
@@ -912,54 +1157,24 @@ Page({
         return;
       }
 
-      // 拖到 Dock 内另一个图标上：组合成文件夹
-      const fromDockIndex = start.source === 'dock' ? start.dockIndex : -1;
-      if (dockIndex >= 0 && dockIndex !== fromDockIndex) {
-        const targetDock = this.data.dockApps[dockIndex];
-        if (targetDock && targetDock.id !== dragged.id &&
-          targetDock.type !== 'folder' && dragged.type !== 'folder') {
-          const children = [];
-          [dragged, targetDock].forEach(function (it) {
-            const loc = findInPages(pages, it.id);
-            if (loc) children.push(JSON.parse(JSON.stringify(pages[loc.page][loc.index])));
-          });
-          if (children.length === 2) {
-            removeFromPages(pages, dragged.id);
-            removeFromPages(pages, targetDock.id);
-            for (let p = pages.length - 1; p > 0; p--) {
-              if (!pages[p].length) pages.splice(p, 1);
-            }
-            const folder = {
-              type: 'folder',
-              id: 'folder_' + Date.now(),
-              name: '文件夹',
-              children: children
-            };
-            const added = appendToPages(pages, JSON.parse(JSON.stringify(folder)));
-            const nextIds = dockIds.filter(function (id) {
-              return id !== dragged.id && id !== targetDock.id;
-            });
-            nextIds.splice(Math.min(dockIndex, nextIds.length), 0, folder.id);
-            this.setData(reset);
-            this.applyLayout(added.pages, { current: added.page });
-            this.updateDock(nextIds);
-            this.setFolder(JSON.parse(JSON.stringify(folder)), { focus: true });
-            if (wx.vibrateShort) wx.vibrateShort({ type: 'medium' });
-            return;
-          }
-        }
-      }
-
-      // Dock 内空位：仅调整顺序，不改成员
+      // Dock 内拖动：用实时预览顺序写回（所见即所得），成员不变
       if (start.source === 'dock') {
+        if (dockPreviewFinal) {
+          const nextDockIds = dockPreviewFinal.map(function (it) { return it.id; });
+          this.updateDock(nextDockIds);
+          if (wx.vibrateShort) wx.vibrateShort({ type: 'medium' });
+        }
         this.setData(reset);
         return;
       }
 
-      // 桌面图标拖入 Dock 空位：加入常用（保留桌面图标，等同原星标）
+      // 桌面图标拖入 Dock：加入常用（保留桌面图标），按落点槽位插入。
+      // 落在已有图标上也按插入处理，不再误合并成文件夹——用户要的是「拖入常用框」。
       if (dockIds.indexOf(start.id) === -1 && dockIds.length < MAX_DOCK) {
-        dockIds.push(start.id);
+        const insertAt = dockIndex >= 0 ? dockIndex : dockIds.length;
+        dockIds.splice(Math.min(insertAt, dockIds.length), 0, start.id);
         this.updateDock(dockIds);
+        if (wx.vibrateShort) wx.vibrateShort({ type: 'medium' });
       }
       this.setData(reset);
       return;
@@ -1032,6 +1247,8 @@ Page({
   // ---------- 点击图标 ----------
   onItemTap(e) {
     if (this.data.dragging) return;
+    // 刚做过水平翻页手势，屏蔽溯带的 tap，避免误打开应用
+    if (Date.now() - (this._itemSwipedAt || 0) < 300) return;
     const id = e.currentTarget.dataset.id;
     this._handleItemTap(id);
   },
@@ -1442,10 +1659,251 @@ Page({
 
   onFolderItemTap(e) {
     if (this.data.folderEditing) return;
+    // 拖拽松手溯带的 tap 不当成点击，避免刚移出图标又触发跳转
+    if (Date.now() - (this._folderDragEndAt || 0) < 400) return;
     const id = e.currentTarget.dataset.id;
     const index = this._folderChildIndex(id);
     const item = this.data.folder && this.data.folder.children[index];
     if (item) this.launchApp(item);
+  },
+
+  // ---------- 文件夹内图标拖拽：面板内让位排序 / 拖出面板外移到桌面 ----------
+  // 文件夹内宫格槽位（当前页）：复用桌面左右/上下半边让位规则，几何来自 _folderItemRects
+  _findFolderDropIndex(clientX, clientY, selfIndex) {
+    const rects = this._folderItemRects || [];
+    if (!rects.length) return -1;
+    let nearest = -1;
+    let minDist = Infinity;
+    for (let i = 0; i < rects.length; i++) {
+      if (i === selfIndex) continue;
+      const r = rects[i];
+      if (!r) continue;
+      const cx = (r.left + r.right) / 2;
+      const cy = (r.top + r.bottom) / 2;
+      const dist = (clientX - cx) * (clientX - cx) + (clientY - cy) * (clientY - cy);
+      if (dist < minDist) { minDist = dist; nearest = i; }
+    }
+    if (nearest < 0) return rects.length;
+    const r = rects[nearest];
+    const cx = (r.left + r.right) / 2;
+    const cy = (r.top + r.bottom) / 2;
+    // 同一行按左右半边；不同行按上下半边
+    const after = Math.abs(clientY - cy) < (r.bottom - r.top) / 2 && clientX > cx
+      ? true
+      : (Math.abs(clientX - cx) < (r.right - r.left) / 2 && clientY > cy);
+    let slot = nearest + (after ? 1 : 0);
+    if (selfIndex >= 0 && slot > selfIndex) slot -= 1;
+    const maxSlot = selfIndex >= 0 ? rects.length - 1 : rects.length;
+    return Math.max(0, Math.min(slot, maxSlot));
+  },
+
+  onFolderItemTouchStart(e) {
+    if (this.data.searchOpen) return;
+    const id = e.currentTarget.dataset.id;
+    const touch = e.touches[0];
+    this._folderItemDidLongPress = false;
+    this._folderDrag = {
+      id: id,
+      x: touch.clientX,
+      y: touch.clientY,
+      time: Date.now(),
+      moved: false
+    };
+    // 刷新文件夹面板/图标矩形，判定面板内外与让位槽位
+    this.measureRects();
+    this._folderPreviewBase = ((this.data.folderPages || [])[this.data.folderCurrent] || []).slice();
+    this._folderPreview = null;
+    this._folderPreviewSlot = -1;
+    // 1 秒长按（文件夹内图标）
+    const that = this;
+    this._startLongPress(function () {
+      that.onFolderItemLongPress({ currentTarget: { dataset: { id: id } } });
+    });
+  },
+
+  onFolderItemTouchMove(e) {
+    const s = this._folderDrag;
+    if (!s || !this.data.folder) return;
+    const touch = e.touches[0];
+    this._folderLastPoint = { x: touch.clientX, y: touch.clientY };
+    const dx = touch.clientX - s.x;
+    const dy = touch.clientY - s.y;
+    if (!s.moved) {
+      const distance = Math.sqrt(dx * dx + dy * dy);
+
+      // 非编辑态的水平滑动 = 文件夹翻页手势，不进编辑态、不拖动
+      if (!this.data.folderEditing && !this._folderItemDidLongPress && !s.swiped) {
+        const horizontal = Math.abs(dx) >= 24 && Math.abs(dx) > Math.abs(dy) * 1.2;
+        if (horizontal) {
+          this._cancelLongPress();
+          s.swiped = true;
+          const count = this.data.folderPages.length;
+          const page = this.data.folderCurrent + (dx < 0 ? 1 : -1);
+          if (page >= 0 && page < count) {
+            this.setData({ folderCurrent: page });
+            if (wx.vibrateShort) wx.vibrateShort({ type: 'light' });
+          }
+          return;
+        }
+      }
+      if (s.swiped) return;
+
+      const minDistance = this._folderItemDidLongPress ? 3 : MOVE_TOLERANCE;
+      const minTime = this._folderItemDidLongPress ? 0 : 160;
+      if (distance < minDistance || Date.now() - s.time < minTime) return;
+
+      s.moved = true;
+      this._cancelLongPress();
+      if (wx.vibrateShort) wx.vibrateShort({ type: 'light' });
+    }
+    const globalIdx = this._folderChildIndex(s.id);
+    const child = globalIdx >= 0 ? this.data.folder.children[globalIdx] : null;
+    if (!child) return;
+    // 面板内 → 让位排序；拖出面板外 → 面板淡出，露出桌面落点
+    const inPanel = this._pointInRect(touch, this._folderPanelRect);
+    const pageItems = this.data.folderPages[this.data.folderCurrent] || [];
+    const selfPageIdx = globalIdx - this.data.folderCurrent * FOLDER_PAGE_SIZE;
+    let previewFolder = null;
+    if (inPanel && selfPageIdx >= 0) {
+      const slot = this._findFolderDropIndex(touch.clientX, touch.clientY, selfPageIdx);
+      if (slot !== this._folderPreviewSlot) {
+        this._folderPreviewSlot = slot;
+        const arr = this._folderPreviewBase.slice();
+        const mi = indexOfId(arr, s.id);
+        if (mi >= 0) {
+          const moved = arr.splice(mi, 1)[0];
+          arr.splice(Math.max(0, Math.min(slot, arr.length)), 0, moved);
+          previewFolder = arr;
+          this._folderPreview = arr;
+        }
+      } else {
+        previewFolder = this._folderPreview;
+      }
+    } else {
+      this._folderPreviewSlot = -1;
+      this._folderPreview = null;
+    }
+
+    // 文件夹内拖动同样进入编辑态，桌面同步（与 iPhone 一致）；收起长按菜单
+    const patch = {
+      actionSheet: null,
+      dragging: true,
+      dragItem: child,
+      dragX: touch.clientX,
+      dragY: touch.clientY,
+      editing: true,
+      folderEditing: true,
+      dropIndex: -1,
+      hitIndex: -1,
+      folderDragOut: !inPanel
+    };
+    if ((previewFolder || null) !== (this.data.previewFolder || null)) patch.previewFolder = previewFolder;
+    this.setData(patch);
+  },
+
+  onFolderItemTouchEnd(e) {
+    const s = this._folderDrag;
+    this._folderDrag = null;
+    const reset = {
+      dragging: false,
+      dragItem: null,
+      previewFolder: null,
+      folderDragOut: false,
+      dropIndex: -1,
+      hitIndex: -1,
+      dockDrop: false,
+      dockDropIndex: -1,
+      edgeHint: false
+    };
+    const previewFinal = this._folderPreview;
+    this._folderPreview = null;
+    this._folderPreviewBase = null;
+    this._folderPreviewSlot = -1;
+    this._cancelLongPress();
+    if (!s || !s.moved) {
+      this.setData(reset);
+      // 水平翻页手势不算点击
+      if (s && s.swiped) this._folderDragEndAt = Date.now();
+      return;
+    }
+    this._folderDragEndAt = Date.now();
+    const touch = e && e.changedTouches && e.changedTouches[0] ? e.changedTouches[0] : null;
+    const validTouch = touch && (touch.clientX !== 0 || touch.clientY !== 0) ? touch : null;
+    const point = validTouch
+      ? { x: validTouch.clientX, y: validTouch.clientY }
+      : (this._folderLastPoint || null);
+    const pointTouch = { clientX: point ? point.x : 0, clientY: point ? point.y : 0 };
+    // 矩形未测到时按「面板内」处理，避免异步查询未完成就误判为拖出
+    const inPanel = this._folderPanelRect
+      ? this._pointInRect(pointTouch, this._folderPanelRect)
+      : true;
+
+    if (inPanel) {
+      // 面板内松手：按预览顺序写回 children 当前页（只排序，不移出）
+      if (previewFinal) {
+        const f = this.data.folder;
+        const base = (f && f.children || []).slice();
+        const start = this.data.folderCurrent * FOLDER_PAGE_SIZE;
+        if (start + previewFinal.length <= base.length) {
+          for (let i = 0; i < previewFinal.length; i++) base[start + i] = previewFinal[i];
+          f.children = base;
+          this.setData(reset);
+          this.applyLayout(this._folderItemsWith(f));
+          this.setFolder(f, { editing: true, current: this.data.folderCurrent });
+          if (wx.vibrateShort) wx.vibrateShort({ type: 'light' });
+          return;
+        }
+      }
+      this.setData(reset);
+      return;
+    }
+
+    // 拖出面板外：才真正移到桌面
+    this._moveFolderItemToDesktop(s.id, point, reset);
+  },
+
+  // 把文件夹内图标移到桌面：按松手位置插入当前桌面槽位；文件夹空了则清理
+  _moveFolderItemToDesktop(id, point, reset) {
+    const f = this.data.folder;
+    if (!f) { this.setData(reset); return; }
+    const idx = indexOfId(f.children || [], id);
+    if (idx < 0) { this.setData(reset); return; }
+    const moved = f.children.splice(idx, 1)[0];
+    let pages = this._folderItemsWith(f);
+
+    let dest = Math.min(this.data.currentPage, pages.length - 1);
+    if (dest < 0) dest = 0;
+    if (!pages[dest]) pages[dest] = [];
+    let insertAt = pages[dest].length;
+    if (point && this._rects && this._rects.length) {
+      const judge = this._judgePoint(point.x, point.y);
+      const at = this._findDropIndex(judge.x, judge.y, -1);
+      if (at >= 0) insertAt = Math.max(0, Math.min(at, pages[dest].length));
+    }
+    if (pages[dest].length >= HOME_PAGE_SIZE) {
+      pages.splice(dest + 1, 0, [moved]);
+      dest += 1;
+    } else {
+      pages[dest].splice(insertAt, 0, moved);
+    }
+
+    const emptied = !f.children.length;
+    if (emptied) {
+      pages = pages.map(function (page) {
+        return page.filter(function (item) { return item.id !== f.id; });
+      }).filter(function (page) { return page.length > 0; });
+      if (!pages.length) pages = [[]];
+    }
+
+    this.setData(reset);
+    this.applyLayout(pages, { current: Math.min(dest, pages.length - 1) });
+    if (emptied) {
+      this.syncDockAfterDelete(f.id);
+      this.setFolder(null);
+    } else {
+      this.setFolder(f, { editing: true, current: this.data.folderCurrent });
+    }
+    if (wx.vibrateShort) wx.vibrateShort({ type: 'medium' });
   },
 
   _removeFolderChild(id) {
@@ -1469,10 +1927,13 @@ Page({
   },
 
   onFolderItemLongPress(e) {
-    const that = this;
     const id = e.currentTarget.dataset.id;
     const folder = this.data.folder;
     if (!folder || this._folderChildIndex(id) < 0) return;
+    // 已开始拖动则不弹菜单，避免与移出手势冲突
+    if (this._folderDrag && this._folderDrag.moved) return;
+    // 标记本次为长按：touchmove 用更宽松阈值，可直接接上拖动
+    this._folderItemDidLongPress = true;
 
     if (!this.data.folderEditing) {
       if (wx.vibrateShort) wx.vibrateShort({ type: 'light' });

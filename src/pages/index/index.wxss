@@ -148,7 +148,8 @@
   position: fixed;
   left: 0;
   right: 0;
-  bottom: calc(176rpx + env(safe-area-inset-bottom));
+  /* 上移一个图标名称小字的高度（22rpx），避免与加高后的 Dock 贴得太近 */
+  bottom: calc(198rpx + env(safe-area-inset-bottom));
   height: 56rpx;
   z-index: 20;
 }
@@ -380,8 +381,9 @@
   position: fixed;
   z-index: 80;
   pointer-events: none;
-  /* 上移一点，避免浮层正好压在手指下方抢走 touchend，导致松手不结算 */
-  transform: translate(-50%, -135%);
+  /* 浮层中心对准手指触点：所见即所得，拖到 Dock/图标上时判定与视觉一致。
+     节点已设 pointer-events: none，不会抢走 touchend，无需再上移浮层。 */
+  transform: translate(-50%, -50%);
 }
 
 .drag-ghost .app-icon {
@@ -491,11 +493,12 @@
 /* ---------- Dock ---------- */
 .dock {
   position: fixed;
-  left: 36rpx;
-  right: 36rpx;
+  /* 宽度增加约 1/5 个图标宽度（116/5 ≈ 23rpx），左右各收窄 12rpx */
+  left: 24rpx;
+  right: 24rpx;
   /* 下移约半个图标：框顶位置不变、整体加高，框底略超出屏幕形成贴底效果 */
   bottom: calc(-32rpx + env(safe-area-inset-bottom));
-  height: 190rpx;
+  height: 210rpx;
   background: rgba(255, 255, 255, 0.62);
   backdrop-filter: blur(20rpx);
   -webkit-backdrop-filter: blur(20rpx);
@@ -543,9 +546,10 @@
 
 .dock-icon {
   position: relative;
-  width: 94rpx;
-  height: 94rpx;
-  border-radius: 25rpx;
+  /* 与桌面图标完全一致的大小和圆角 */
+  width: 116rpx;
+  height: 116rpx;
+  border-radius: 30rpx;
   display: flex;
   align-items: center;
   justify-content: center;
@@ -554,7 +558,7 @@
 }
 
 .dock-glyph {
-  font-size: 40rpx;
+  font-size: 46rpx;
   color: #FFFFFF;
   font-weight: 500;
 }
@@ -563,7 +567,7 @@
   width: 100%;
   height: 100%;
   display: block;
-  border-radius: 25rpx;
+  border-radius: 30rpx;
 }
 
 /* Dock 里的文件夹：与桌面一样在框内显示最多 4 个子图标 */
@@ -626,19 +630,26 @@
   justify-content: center;
 }
 
+/* 文件夹内图标拖动时面板变淡，露出桌面便于看到落点 */
+.folder-mask.folder-drag-fade {
+  opacity: 0.28;
+}
+
 .folder-panel {
-  width: 600rpx;
-  height: 78vh;
-  max-height: 880rpx;
+  width: 620rpx;
+  /* 9 宫格三行桌面尺寸图标 + 顶部与名称拉开半个图标高度 + 行间留白 */
+  height: 754rpx;
+  max-height: 88vh;
   box-sizing: border-box;
   display: flex;
   flex-direction: column;
   align-items: center;
-  padding: 42rpx 22rpx 28rpx;
+  padding: 12rpx 22rpx 10rpx;
   background: rgba(249, 249, 251, 0.70);
   backdrop-filter: blur(40rpx);
   -webkit-backdrop-filter: blur(40rpx);
-  border-radius: 56rpx;
+  /* 仿 iPhone 文件夹：更饱满的圆角 */
+  border-radius: 92rpx;
   border: 1rpx solid rgba(255, 255, 255, 0.66);
   box-shadow: 0 32rpx 90rpx rgba(20, 20, 30, 0.26), inset 0 2rpx 2rpx rgba(255, 255, 255, 0.7);
   overflow: hidden;
@@ -646,8 +657,11 @@
 
 .folder-name-input {
   width: 100%;
-  height: 76rpx;
-  line-height: 76rpx;
+  height: 56rpx;
+  line-height: 56rpx;
+  /* 名称整体下移 1/5 个图标高度（116rpx / 5 ≈ 23rpx） */
+  margin-top: 23rpx;
+  margin-bottom: 0;
   text-align: center;
   font-size: 34rpx;
   font-weight: 600;
@@ -669,7 +683,8 @@
   flex-wrap: wrap;
   align-content: flex-start;
   justify-content: flex-start;
-  padding: 20rpx 18rpx;
+  /* 名称下移 23rpx 后同步收回，保持首行图标位置不变 */
+  padding: 41rpx 16rpx 6rpx;
   box-sizing: border-box;
 }
 
@@ -679,12 +694,14 @@
   display: flex;
   flex-direction: column;
   align-items: center;
-  margin-bottom: 38rpx;
+  /* 行与行之间留出呼吸空间，不贴紧 */
+  margin-bottom: 30rpx;
 }
 
+/* 与桌面图标完全一致的大小和圆角 */
 .folder-item .app-icon {
-  width: 118rpx;
-  height: 118rpx;
+  width: 116rpx;
+  height: 116rpx;
   border-radius: 30rpx;
 }
 
@@ -693,13 +710,13 @@
 }
 
 .folder-item .app-name {
-  margin-top: 12rpx;
+  margin-top: 10rpx;
   max-width: 160rpx;
 }
 
 .folder-bottom {
   width: 100%;
-  min-height: 104rpx;
+  min-height: 40rpx;
   display: flex;
   flex-direction: column;
   align-items: center;
@@ -711,7 +728,7 @@
   display: flex;
   align-items: center;
   justify-content: center;
-  margin-bottom: 16rpx;
+  margin-bottom: 10rpx;
 }
 
 .page-dot {

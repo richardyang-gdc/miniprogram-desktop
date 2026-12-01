@@ -42,17 +42,17 @@
           bindtouchcancel="onHomeTouchCancel"
         >
           <view
-            wx:for="{{page}}"
+            wx:for="{{dragging && previewPage && pageIndex === currentPage ? previewPage : page}}"
             wx:for-item="item"
             wx:for-index="index"
             wx:key="id"
-            class="app-item {{editing ? 'jiggling' : ''}} {{dragIndex === index && dragging ? 'drag-source' : ''}} {{(hitIndex === index || dropIndex === index) && dragging ? 'drop-target' : ''}}"
+            class="app-item {{editing ? 'jiggling' : ''}} {{dragItem && item.id === dragItem.id && dragging ? 'drag-source' : ''}} {{hitIndex === index && dragging ? 'drop-target' : ''}}"
             hover-class="app-item-hover"
             hover-stay-time="80"
             data-index="{{index}}"
             data-id="{{item.id}}"
             catchtap="onItemTap"
-            catchlongpress="onItemLongPress"
+            catchlongpress="noop"
             catchtouchstart="onItemTouchStart"
             catchtouchmove="onItemTouchMove"
             bindtouchend="onItemTouchEnd"
@@ -115,7 +115,10 @@
         hover-stay-time="80"
         data-id="{{item.id}}"
         catchtap="onItemTap"
-        catchlongpress="onItemLongPress"
+        catchlongpress="noop"
+        bindtouchstart="onSearchItemTouchStart"
+        bindtouchend="onSearchItemTouchEnd"
+        bindtouchcancel="onSearchItemTouchEnd"
       >
         <view wx:if="{{editing}}" class="minus" catchtouchstart="noop" catchtouchend="removeItem" catchtap="noop" data-id="{{item.id}}">−</view>
         <view
@@ -191,9 +194,9 @@
   <!-- 底部 Dock -->
   <view class="dock {{dockDrop ? 'dock-drop' : ''}}">
     <view
-      wx:for="{{dockApps}}"
+      wx:for="{{dragging && previewDock ? previewDock : dockApps}}"
       wx:key="id"
-      class="dock-item {{dockDropIndex === index && dragging ? 'dock-item-target' : ''}}"
+      class="dock-item {{dockDropIndex === index && dragging && !previewDock ? 'dock-item-target' : ''}}"
       hover-class="dock-item-hover"
       hover-stay-time="80"
       data-index="{{index}}"
@@ -229,7 +232,7 @@
   </view>
 
   <!-- 文件夹面板：iPhone 15 风格半透明毛玻璃竖向弹层 -->
-  <view class="folder-mask overlay {{folder ? 'overlay-show' : 'overlay-hide'}}" bindtap="closeFolder">
+  <view class="folder-mask overlay {{folder ? 'overlay-show' : 'overlay-hide'}} {{folderDragOut ? 'folder-drag-fade' : ''}}" bindtap="closeFolder">
     <view wx:if="{{folder}}" class="folder-panel" catchtap="onFolderPanelTap" bindlongpress="onFolderPanelLongPress">
       <input
         class="folder-name-input"
@@ -249,16 +252,20 @@
         indicator-dots="{{false}}"
         duration="220"
       >
-        <swiper-item wx:for="{{folderPages}}" wx:for-item="page" wx:key="*this">
-          <view class="folder-grid">
+        <swiper-item wx:for="{{folderPages}}" wx:for-item="page" wx:for-index="pageIndex" wx:key="*this">
+          <view class="folder-grid {{folderCurrent === pageIndex ? 'folder-grid-active' : ''}}">
             <view
-              wx:for="{{page}}"
+              wx:for="{{(dragging && previewFolder && folderCurrent === pageIndex) ? previewFolder : page}}"
               wx:for-item="child"
               wx:key="id"
-              class="folder-item {{folderEditing ? 'jiggling' : ''}}"
+              class="folder-item {{folderEditing ? 'jiggling' : ''}} {{dragItem && child.id === dragItem.id && dragging ? 'drag-source' : ''}}"
               data-id="{{child.id}}"
               catchtap="onFolderItemTap"
-              catchlongpress="onFolderItemLongPress"
+              catchlongpress="noop"
+              catchtouchstart="onFolderItemTouchStart"
+              catchtouchmove="onFolderItemTouchMove"
+              bindtouchend="onFolderItemTouchEnd"
+              bindtouchcancel="onFolderItemTouchEnd"
             >
               <view wx:if="{{folderEditing}}" class="minus" catchtouchstart="noop" catchtouchend="removeFolderItem" catchtap="noop" data-id="{{child.id}}">−</view>
               <view class="app-icon" style="background:{{child.icon ? 'transparent' : 'linear-gradient(145deg, ' + child.from + ', ' + child.to + ')'}}">
