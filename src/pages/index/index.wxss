@@ -1116,54 +1116,61 @@
   background: rgba(255, 255, 255, 0.18);
 }
 
-/* ---------- 主题设置面板 ---------- */
+/* ---------- 设置面板：横向胶囊，新增主题/功能自动换行 ---------- */
 .theme-panel {
   padding: 44rpx 40rpx 36rpx;
 }
-.theme-option {
+.setting-row {
   display: flex;
+  flex-direction: row;
+  align-items: flex-start;
+  margin-top: 28rpx;
+}
+.setting-row-label {
+  flex-shrink: 0;
+  font-size: 26rpx;
+  line-height: 76rpx;
+  color: rgba(238, 238, 243, 0.75);
+  margin-right: 16rpx;
+  white-space: nowrap;
+}
+.setting-options {
+  display: flex;
+  flex-direction: row;
+  flex-wrap: wrap;
+  flex: 1;
+}
+.setting-chip {
+  display: flex;
+  flex-direction: row;
   align-items: center;
-  height: 108rpx;
-  margin-top: 20rpx;
-  padding: 0 24rpx;
-  border-radius: 28rpx;
+  justify-content: center;
+  min-width: 112rpx;
+  height: 76rpx;
+  padding: 0 20rpx;
+  margin-right: 12rpx;
+  margin-bottom: 12rpx;
+  border-radius: 24rpx;
   background: rgba(255, 255, 255, 0.08);
   border: 2rpx solid transparent;
+  box-sizing: border-box;
 }
-.theme-option-active {
+.setting-chip-active {
   background: rgba(255, 255, 255, 0.14);
   border-color: rgba(111, 194, 154, 0.75);
 }
-.theme-option-hover {
+.setting-chip-hover {
   background: rgba(255, 255, 255, 0.20);
 }
-.theme-swatch {
-  width: 56rpx;
-  height: 56rpx;
-  border-radius: 16rpx;
-  margin-right: 20rpx;
-  border: 1rpx solid rgba(255, 255, 255, 0.22);
-}
-.theme-swatch-dark {
-  background: linear-gradient(145deg, #3A3D45, #101216);
-}
-.theme-swatch-light {
-  background: linear-gradient(145deg, #FFFFFF, #E8E4DA);
-}
-.theme-option-name {
-  flex: 1;
-  font-size: 30rpx;
+.setting-chip-name {
+  font-size: 28rpx;
   color: #F2F2F5;
+  white-space: nowrap;
 }
-.theme-check {
-  font-size: 32rpx;
+.setting-chip-check {
+  font-size: 28rpx;
   color: #6FC29A;
-}
-.theme-hint {
-  margin-top: 24rpx;
-  font-size: 22rpx;
-  color: rgba(238, 238, 243, 0.45);
-  text-align: center;
+  margin-left: 8rpx;
 }
 
 /* ---------- 浅色主题：只覆盖配色，不动任何尺寸/布局 ---------- */
@@ -1246,14 +1253,15 @@
   color: #3C3C42;
 }
 .screen.theme-light .action-item-hover { background: rgba(120, 120, 128, 0.12); }
-.screen.theme-light .theme-option { background: rgba(255, 255, 255, 0.55); }
-.screen.theme-light .theme-option-active {
+.screen.theme-light .setting-chip { background: rgba(255, 255, 255, 0.55); }
+.screen.theme-light .setting-chip-active {
   background: rgba(255, 255, 255, 0.85);
   border-color: rgba(95, 150, 120, 0.7);
 }
-.screen.theme-light .theme-option-hover { background: rgba(255, 255, 255, 0.95); }
-.screen.theme-light .theme-option-name { color: #333338; }
-.screen.theme-light .theme-hint { color: #8A8A90; }
+.screen.theme-light .setting-chip-hover { background: rgba(255, 255, 255, 0.95); }
+.screen.theme-light .setting-chip-name { color: #333338; }
+.screen.theme-light .setting-chip-check { color: #5F9C7A; }
+.screen.theme-light .setting-row-label { color: #5A5A62; }
 .screen.theme-light .dock-icon {
   box-shadow: 0 6rpx 14rpx rgba(70, 70, 80, 0.15), inset 0 2rpx 3rpx rgba(255, 255, 255, 0.45);
 }

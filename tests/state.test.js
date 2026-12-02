@@ -327,6 +327,70 @@ test('阶段二：launcher 对 folder/system 返回 action，不执行跳转', f
   assert.strictEqual(launcher.launch(null, null).action, 'invalid');
 });
 
+test('修复：miniapp 图标走真实跳转，不被误判为不支持类型', function () {
+  const calls = [];
+  const oldNavigate = global.wx.navigateToMiniProgram;
+  const oldModal = global.wx.showModal;
+  global.wx.navigateToMiniProgram = function (o) {
+    calls.push({ type: 'navigate', shortLink: o.shortLink });
+    o.success && o.success();
+  };
+  global.wx.showModal = function (o) { calls.push({ type: 'modal', title: o.title }); };
+  try {
+    const result = launcher.launch({ id: 'qq', name: 'QQ音乐', kind: 'miniapp', link: '#小程序://QQ音乐/x' }, {});
+    assert.strictEqual(result.action, 'launched');
+    assert.deepStrictEqual(calls, [{ type: 'navigate', shortLink: '#小程序://QQ音乐/x' }]);
+  } finally {
+    global.wx.navigateToMiniProgram = oldNavigate;
+    global.wx.showModal = oldModal;
+  }
+});
+
+test('修复：本地配置备份文件可覆盖写入、读取，缺失时给出明确提示', function () {
+  const files = {};
+  const oldEnv = global.wx.env;
+  const oldFS = global.wx.getFileSystemManager;
+  global.wx.env = { USER_DATA_PATH: 'wxfile://usr' };
+  global.wx.getFileSystemManager = function () {
+    return {
+      writeFileSync: function (p, data) { files[p] = data; },
+      accessSync: function (p) {
+        if (!Object.prototype.hasOwnProperty.call(files, p)) {
+          const e = new Error('no such file');
+          e.errMsg = 'accessSync:fail no such file';
+          throw e;
+        }
+      },
+      readFileSync: function (p) { return files[p]; }
+    };
+  };
+  try {
+    const backup = require('../src/services/local-backup.js');
+    assert.strictEqual(backup.filePath(), 'wxfile://usr/manager-config.json');
+    assert.strictEqual(backup.write('{"version":3}').ok, true);
+    assert.strictEqual(backup.read().text, '{"version":3}');
+    // 覆盖写同一文件，不产生第二份
+    assert.strictEqual(backup.write('{"version":4}').ok, true);
+    assert.strictEqual(Object.keys(files).length, 1);
+    delete files['wxfile://usr/manager-config.json'];
+    const missing = backup.read();
+    assert.strictEqual(missing.ok, false);
+    assert.ok(/导出配置/.test(missing.error), '缺失提示应引导先导出配置');
+  } finally {
+    global.wx.env = oldEnv;
+    global.wx.getFileSystemManager = oldFS;
+  }
+});
+
+test('修复：导入导出模块不再读取剪贴板', function () {
+  const fs = require('fs');
+  const path = require('path');
+  const source = fs.readFileSync(path.join(__dirname, '../src/features/import-export.js'), 'utf8');
+  assert.strictEqual(/wx\.getClipboardData\s*\(/.test(source), false, '不得调用 wx.getClipboardData');
+  assert.strictEqual(/wx\.setClipboardData\s*\(/.test(source), false, '导出应写本地文件而非剪贴板');
+  assert.ok(/title:\s*'导入成功'/.test(source), '导入成功后应给出轻提示');
+});
+
 test('阶段二：theme Feature 已注册，settingsRows 提供 choice 行', function () {
   assert.ok(features.getAction('theme', 'openTheme'), 'theme 的 openTheme action 未注册');
   const rows = features.getSettingsRows().filter(function (r) { return r.type === 'choice' && r.group === 'theme'; });

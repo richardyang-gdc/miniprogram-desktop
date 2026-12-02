@@ -22,8 +22,9 @@ function launch(item, page) {
   if (kind === 'system') return { action: 'system' };
 
   const handler = kinds.get(kind);
-  // 空壳/未注册类型：不白屏，明确提示
-  if (!handler || typeof handler.launch === 'undefined') {
+  // miniapp 是首个已实现的图标类型，无需在注册表挂 launch 字段；
+  // 有自定义 launch 的类型同样走跳转。空壳/未注册类型才提示，不白屏。
+  if (kind !== 'miniapp' && (!handler || typeof handler.launch !== 'function')) {
     wx.showModal({
       title: '暂不支持',
       content: '「' + (handler ? handler.label : '该类型') + '」图标即将支持，请先在设置中更换为小程序。',

@@ -438,36 +438,40 @@
     </view>
   </view>
 
-  <!-- 主题设置面板：深色 / 浅色 -->
+  <!-- 设置面板：主题与备份均为数据驱动，新增主题/功能无需改 WXML；横向自动换行 -->
   <view class="folder-mask overlay {{themePanel ? 'overlay-show' : 'overlay-hide'}}" bindtap="closeThemePanel">
     <view wx:if="{{themePanel}}" class="setting-panel theme-panel" catchtap="noop">
-      <view class="setting-title">主题设置</view>
-      <view class="setting-subtitle">选择你喜欢的外观</view>
-      <!-- 主题选项由 Feature settingsRows 驱动；swatchClass/label/value 与原写死值一致，外观不变 -->
-      <view
-        wx:for="{{themeRows}}"
-        wx:key="value"
-        class="theme-option {{theme === item.value ? 'theme-option-active' : ''}}"
-        data-theme="{{item.value}}"
-        hover-class="theme-option-hover"
-        bindtap="setTheme"
-      >
-        <view class="theme-swatch {{item.swatchClass}}"></view>
-        <text class="theme-option-name">{{item.label}}</text>
-        <text wx:if="{{theme === item.value}}" class="theme-check">✓</text>
+      <view class="setting-title">设置</view>
+      <view class="setting-row">
+        <text class="setting-row-label">主题设置：</text>
+        <view class="setting-options">
+          <view
+            wx:for="{{themeRows}}"
+            wx:key="value"
+            class="setting-chip {{theme === item.value ? 'setting-chip-active' : ''}}"
+            data-theme="{{item.value}}"
+            hover-class="setting-chip-hover"
+            bindtap="setTheme"
+          >
+            <text class="setting-chip-name">{{item.label}}</text>
+            <text wx:if="{{theme === item.value}}" class="setting-chip-check">✓</text>
+          </view>
+        </view>
       </view>
-      <view class="theme-hint">设置会自动保存在本机</view>
-      <!-- 配置操作区：由 Feature actions 驱动，新增内置功能不改此段；
-           样式复用 theme-option，避免引入任何新的尺寸/间距/颜色 -->
-      <view
-        wx:for="{{featureActions}}"
-        wx:key="id"
-        class="theme-option"
-        hover-class="theme-option-hover"
-        data-index="{{index}}"
-        catchtap="onFeatureAction"
-      >
-        <text class="theme-option-name">{{item.title}}</text>
+      <view class="setting-row">
+        <text class="setting-row-label">备份恢复：</text>
+        <view class="setting-options">
+          <view
+            wx:for="{{featureActions}}"
+            wx:key="id"
+            class="setting-chip"
+            hover-class="setting-chip-hover"
+            data-index="{{index}}"
+            catchtap="onFeatureAction"
+          >
+            <text class="setting-chip-name">{{item.title}}</text>
+          </view>
+        </view>
       </view>
     </view>
   </view>

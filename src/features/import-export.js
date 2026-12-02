@@ -1,12 +1,13 @@
 /**
  * 导入导出 Feature（阶段一）
  *
- * 导出：直接序列化整个 state（含 features），新增功能数据自动覆盖，无需改本文件。
- * 导入：二次确认 → 校验 → migrator → 落盘；失败不改现有数据。
- * 剪贴板失败或需授权时，提供「手动粘贴 JSON」输入框兜底。
+ * 导出：序列化整个 state（含 features）后覆盖写入本机固定配置文件，无需改本文件。
+ * 导入：二次确认 → 读取同一配置文件 → 校验 → migrator → 落盘；失败不改现有数据。
+ * 不走剪贴板：避免微信强制弹出的「读取了你的剪贴板内容」系统提示。
  */
 
 const storage = require('../services/storage.js');
+const localBackup = require('../services/local-backup.js');
 
 const MAX_EXPORT_BYTES = 100 * 1024;
 
@@ -31,26 +32,17 @@ function exportConfig(page) {
   if (bytes > MAX_EXPORT_BYTES) {
     wx.showModal({
       title: '配置过大',
-      content: '当前配置超过 100KB，已取消导出，避免复制失败。可减少图标后重试。',
+      content: '当前配置超过 100KB，已取消导出。可减少图标后重试。',
       showCancel: false
     });
     return;
   }
-  wx.setClipboardData({
-    data: text,
-    success: function () {
-      wx.showToast({ title: '配置已复制', icon: 'success' });
-    },
-    fail: function () {
-      // 剪贴板不可用：展示可手动复制的 JSON（弹窗文本框）
-      wx.showModal({
-        title: '手动复制以下配置',
-        content: text,
-        showCancel: false,
-        editable: true
-      });
-    }
-  });
+  const result = localBackup.write(text);
+  if (!result.ok) {
+    wx.showModal({ title: '导出失败', content: result.error, showCancel: false });
+    return;
+  }
+  wx.showToast({ title: '配置已导出', icon: 'success' });
 }
 
 function importConfig(page) {
@@ -66,41 +58,12 @@ function importConfig(page) {
     cancelText: '取消',
     success: function (res) {
       if (!res.confirm) return;
-      readClipboardThenImport(page);
-    }
-  });
-}
-
-function readClipboardThenImport(page) {
-  wx.getClipboardData({
-    success: function (res) {
-      const text = (res.data || '').trim();
-      if (!text) {
-        showManualPaste(page);
+      const result = localBackup.read();
+      if (!result.ok) {
+        wx.showModal({ title: '未找到本地配置', content: result.error, showCancel: false });
         return;
       }
-      applyImport(page, text);
-    },
-    fail: function () {
-      showManualPaste(page);
-    }
-  });
-}
-
-function showManualPaste(page) {
-  wx.showModal({
-    title: '手动粘贴配置 JSON',
-    content: '',
-    editable: true,
-    placeholderText: '在此粘贴导出的配置 JSON',
-    success: function (res) {
-      if (!res.confirm) return;
-      const text = (res.content || '').trim();
-      if (!text) {
-        wx.showToast({ title: '内容为空', icon: 'none' });
-        return;
-      }
-      applyImport(page, text);
+      applyImport(page, result.text);
     }
   });
 }
