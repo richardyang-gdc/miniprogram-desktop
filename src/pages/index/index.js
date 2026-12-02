@@ -7,7 +7,10 @@ const {
   savePages,
   loadDock,
   saveDock,
-  dockApps,
+  loadDockItems,
+  saveDockItems,
+  detachItem,
+  normalizeSettings,
   loadRecent,
   touchRecent
 } = require('../../utils/apps.js');
@@ -17,6 +20,18 @@ const MAX_DOCK = 4;
 // 切桌面只认屏幕左右边缘的窄条；不再用相对位移判定，避免操作边缘图标就误切
 const EDGE_BAND = 20;
 const FOLDER_PAGE_SIZE = 9;
+
+// 主题偏好：深色 / 浅色，本地持久化
+const THEME_KEY = 'home_theme_v1';
+function loadTheme() {
+  try {
+    const value = wx.getStorageSync(THEME_KEY);
+    return value === 'light' ? 'light' : 'dark';
+  } catch (e) { return 'dark'; }
+}
+function saveTheme(value) {
+  try { wx.setStorageSync(THEME_KEY, value); } catch (e) {}
+}
 
 // 编辑态图标设置：可选色块（渐变起止色成对）
 const COLOR_SWATCHES = [
@@ -106,17 +121,23 @@ function buildVisible(items, keyword, dockIds) {
   return withFav(list, dockIds);
 }
 
-// 追加到最后一个有空位的桌面；满页则新建一页
-function appendToPages(pages, item) {
-  const next = clonePages(pages);
-  if (!next.length) next.push([]);
-  let last = next.length - 1;
-  if (next[last].length >= HOME_PAGE_SIZE) {
-    next.push([]);
-    last += 1;
-  }
-  next[last].push(item);
-  return { pages: next, page: last };
+// 全部图标条目（桌面 + 文件夹内 + Dock），用于名称唯一性校验
+function allItemEntries(pages, dockItems) {
+  const result = [];
+  (pages || []).forEach(function (page, p) {
+    (page || []).forEach(function (item, i) {
+      result.push({ item: item, at: { page: p, index: i } });
+      if (item.type === 'folder') {
+        (item.children || []).forEach(function (child, ci) {
+          result.push({ item: child, at: { page: p, index: i, childIndex: ci } });
+        });
+      }
+    });
+  });
+  (dockItems || []).forEach(function (item, i) {
+    result.push({ item: item, at: { dock: i } });
+  });
+  return result;
 }
 
 Page({
@@ -170,7 +191,11 @@ Page({
     setting: null,
     settingMode: 'edit',
     settingStepsOpen: false,
-    swatches: COLOR_SWATCHES
+    settingNameError: false,
+    swatches: COLOR_SWATCHES,
+    // 外观主题：dark 深色 / light 浅色
+    theme: 'dark',
+    themePanel: false
   },
 
   onLoad() {
@@ -204,9 +229,28 @@ Page({
     // 水平方向：左边距 ≈ 胶囊右边距，形成左右对称
     const actionLeft = Math.max(8, Math.round(windowWidth * 0.037));
 
-    const pages = loadPages();
-    const items = flatten(pages);
-    const dockIds = loadDock();
+    let pages = loadPages();
+    let dockItems = loadDockItems();
+    if (!dockItems) {
+      // 迁移老数据：Dock 图标原本同时留在桌面，现在摘出来归 Dock 独占
+      const oldIds = loadDock();
+      dockItems = [];
+      oldIds.forEach(function (id) {
+        const item = detachItem(pages, id);
+        if (item) dockItems.push(item);
+      });
+      saveDockItems(dockItems);
+      savePages(pages);
+    }
+    // 设置是系统图标，全局只能有一个；清掉历史数据里桌面/文件夹残留的副本
+    const normalized = normalizeSettings(pages, dockItems);
+    pages = normalized.pages;
+    dockItems = normalized.dock;
+    savePages(pages);
+    saveDockItems(dockItems);
+    const dockIds = dockItems.map(function (it) { return it.id; });
+    saveDock(dockIds);
+    const items = flatten(pages).concat(dockItems);
     this.setData({
       statusBarHeight: statusBarHeight,
       actionTop: actionTop,
@@ -217,10 +261,12 @@ Page({
       currentPage: 0,
       visibleItems: buildVisible(items, '', dockIds),
       dockIds: dockIds,
-      dockApps: dockApps(items, dockIds),
+      dockApps: dockItems,
       searchBottom: this._defaultSearchBottom,
-      homeHeight: this._calcHomeHeight(false)
+      homeHeight: this._calcHomeHeight(false),
+      theme: loadTheme()
     });
+    this._applyThemeBg(this.data.theme);
   },
 
   onReady() {
@@ -249,26 +295,115 @@ Page({
     return Math.max(320, windowHeight - this._baseTopPx - 124);
   },
 
-  // 布局变化后统一刷新：数据 + Dock + 矩形缓存
-  applyLayout(pages, options) {
-    savePages(pages);
-    const items = flatten(pages);
+  // 布局变化后统一刷新：桌面 + Dock 一起落盘，避免两者引用同一图标造成重复。
+  _commit(pages, dockItems, options) {
+    const nextPages = pages && pages.length ? pages : [[]];
+    const nextDock = (dockItems || []).slice(0, MAX_DOCK);
+    const dockIds = nextDock.map(function (it) { return it.id; });
+    savePages(nextPages);
+    saveDockItems(nextDock);
+    saveDock(dockIds);
+    const items = flatten(nextPages).concat(nextDock);
     const opts = options || {};
     let current = typeof opts.current === 'number' ? opts.current : this.data.currentPage;
-    if (!pages.length) pages = [[]];
-    if (current < 0 || current >= pages.length) current = pages.length - 1;
+    if (current < 0 || current >= nextPages.length) current = nextPages.length - 1;
 
     const that = this;
     this.setData({
-      pages: pages,
+      pages: nextPages,
       items: items,
       currentPage: current,
-      visibleItems: buildVisible(items, this.data.keyword, this.data.dockIds),
-      dockApps: dockApps(items, this.data.dockIds),
+      visibleItems: buildVisible(items, this.data.keyword, dockIds),
+      dockIds: dockIds,
+      dockApps: nextDock,
       homeHeight: this._calcHomeHeight(this.data.editing)
     }, function () {
       that.measureRects();
     });
+  },
+
+  // 只更新桌面，Dock 保持当前内容
+  applyLayout(pages, options) {
+    this._commit(pages, this.data.dockApps || [], options);
+  },
+
+  // 只更新 Dock：传入完整图标对象，桌面保持不变
+  setDockItems(items, options) {
+    this._commit(this.data.pages || [[]], items || [], options);
+  },
+
+  // 桌面/文件夹图标移入 Dock：从桌面摘除，按落点插入 Dock
+  _addToDock(item, insertAt) {
+    if (!item || !item.id) return false;
+    if (this.data.dockIds.indexOf(item.id) > -1) return false;
+    if ((this.data.dockApps || []).length >= MAX_DOCK) return false;
+    const pages = clonePages(this.data.pages);
+    const currentRef = pages[this.data.currentPage];
+    const moved = detachItem(pages, item.id) || JSON.parse(JSON.stringify(item));
+    const dock = (this.data.dockApps || []).slice();
+    const at = Math.max(0, Math.min(typeof insertAt === 'number' ? insertAt : dock.length, dock.length));
+    dock.splice(at, 0, moved);
+    // 摘除图标可能清空并移除当前页，页码要跟着回退而不是越界
+    const after = pages.indexOf(currentRef);
+    const current = after > -1 ? after : Math.max(0, this.data.currentPage - 1);
+    this._commit(pages, dock, { current: current });
+    return true;
+  },
+
+  // Dock 图标移回桌面：从 Dock 摘除，插入用户当前看到的桌面
+  _removeFromDock(id, targetPage, insertAt) {
+    const dock = (this.data.dockApps || []).slice();
+    const idx = indexOfId(dock, id);
+    if (idx < 0) return false;
+    const moved = dock.splice(idx, 1)[0];
+    const pages = clonePages(this.data.pages);
+    let dest = typeof targetPage === 'number' ? targetPage : this.data.currentPage;
+    if (dest < 0 || dest >= pages.length) dest = pages.length - 1;
+    if (!pages[dest]) pages[dest] = [];
+    if (pages[dest].length >= HOME_PAGE_SIZE) {
+      pages.splice(dest + 1, 0, [moved]);
+      dest += 1;
+    } else {
+      const at = Math.max(0, Math.min(typeof insertAt === 'number' ? insertAt : pages[dest].length, pages[dest].length));
+      pages[dest].splice(at, 0, moved);
+    }
+    this._commit(pages, dock, { current: dest });
+    return true;
+  },
+
+  // 名称是用户识别图标的唯一标识：全桌面 + 文件夹 + Dock 不允许重复
+  _nameExists(name, excludeId) {
+    const target = (name || '').trim().toLowerCase();
+    if (!target) return false;
+    return allItemEntries(this.data.pages, this.data.dockApps).some(function (entry) {
+      return entry.item.id !== excludeId &&
+        (entry.item.name || '').trim().toLowerCase() === target;
+    });
+  },
+
+  _uniqueName(base, excludeId) {
+    const root = (base || '文件夹').trim() || '文件夹';
+    let name = root;
+    let i = 2;
+    while (this._nameExists(name, excludeId)) {
+      name = root + ' ' + i;
+      i += 1;
+    }
+    return name;
+  },
+
+  // 把图标放到用户当前看到的桌面（满页则在其后新建一页），返回落点页
+  _placeOnCurrentPage(pages, item, insertAt) {
+    let dest = this.data.currentPage;
+    if (dest < 0 || dest >= pages.length) dest = pages.length - 1;
+    if (!pages[dest]) pages[dest] = [];
+    if (pages[dest].length >= HOME_PAGE_SIZE) {
+      pages.splice(dest + 1, 0, [item]);
+      return dest + 1;
+    }
+    const at = Math.max(0, Math.min(typeof insertAt === 'number' ? insertAt : pages[dest].length, pages[dest].length));
+    pages[dest].splice(at, 0, item);
+    return dest;
   },
 
   measureRects() {
@@ -507,6 +642,10 @@ Page({
     // 若此时让 swiper 的 change 回写，动画过渡值会把 currentPage 拉回原始页，
     // 造成「图标已经拖到邻页、界面却始终显示原桌面」。松手后 dragging=false，正常同步。
     if (this.data.dragging) return;
+    // 图标横滑翻页是 touchmove 里程序化 setData 驱动的。swiper 同时收到手势，
+    // 它的 change 会带着动画中间值回写，造成「已经翻过去又被弹回来」的晃眼感。
+    // 与文件夹一样，图标手势刚发生后的短时间内忽略原生 change。
+    if (Date.now() - (this._itemSwipedAt || 0) < 600) return;
     const that = this;
     this.setData({ currentPage: Number(e.detail.current) || 0 }, function () {
       that.measureRects();
@@ -550,15 +689,35 @@ Page({
 
   removeItem(e) {
     const id = e.currentTarget.dataset.id;
+    // 设置是系统按钮：不可删除（编辑态也不显示减号）
+    if (id === 'settings') return;
+    const dockIdx = indexOfId(this.data.dockApps || [], id);
     const found = findInPages(this.data.pages, id);
-    if (!found) return;
-    const item = this.data.pages[found.page][found.index];
+    if (dockIdx < 0 && !found) return;
+    const item = dockIdx > -1
+      ? this.data.dockApps[dockIdx]
+      : this.data.pages[found.page][found.index];
 
     this.confirmDelete(item.name, () => {
+      // Dock 内图标：删除即从 Dock 移除，桌面不会残留同名图标
+      if (dockIdx > -1) {
+        const dock = (this.data.dockApps || []).filter(function (it) { return it.id !== id; });
+        this.setDockItems(dock);
+        if (wx.vibrateShort) wx.vibrateShort({ type: 'light' });
+        return;
+      }
       const pages = clonePages(this.data.pages);
       const loc = findInPages(pages, id);
       if (!loc) return;
-      pages[loc.page].splice(loc.index, 1);
+      const removed = pages[loc.page].splice(loc.index, 1)[0];
+      // 设置是系统按钮：删除文件夹时把它移回桌面原位置，不跟着一起删掉
+      if (removed && removed.type === 'folder') {
+        const sysChildren = (removed.children || []).filter(function (c) { return c.id === 'settings'; });
+        if (sysChildren.length) {
+          removed.children = (removed.children || []).filter(function (c) { return c.id !== 'settings'; });
+          sysChildren.forEach(function (s, i) { pages[loc.page].splice(loc.index + i, 0, s); });
+        }
+      }
 
       let current = this.data.currentPage;
       // iPhone 行为：桌面清空后自动移除该页
@@ -574,40 +733,33 @@ Page({
   },
 
   // ---------- 底部 Dock：最多 4 个常用 ----------
+  // 按新顺序重排 Dock（成员不变，图标本体来自 dockApps）
   updateDock(ids) {
-    const next = (ids || []).slice(0, MAX_DOCK);
-    saveDock(next);
-    this.setData({
-      dockIds: next,
-      dockApps: dockApps(this.data.items, next),
-      visibleItems: buildVisible(this.data.items, this.data.keyword, next)
-    });
+    const map = {};
+    (this.data.dockApps || []).forEach(function (it) { map[it.id] = it; });
+    const next = (ids || []).slice(0, MAX_DOCK).map(function (id) { return map[id]; }).filter(Boolean);
+    this.setDockItems(next);
   },
 
   syncDockAfterDelete(id) {
-    const ids = this.data.dockIds;
-    if (ids.indexOf(id) > -1) {
-      this.updateDock(ids.filter(function (dockId) { return dockId !== id; }));
-    }
+    const dock = (this.data.dockApps || []).filter(function (it) { return it.id !== id; });
+    if (dock.length !== (this.data.dockApps || []).length) this.setDockItems(dock);
   },
 
   toggleDock(e) {
     const id = e.currentTarget.dataset.id;
     const found = findInPages(this.data.pages, id);
-    if (!found) return;
-    const item = this.data.pages[found.page][found.index];
-    if (item.type === 'folder') return;
+    const item = found
+      ? this.data.pages[found.page][found.index]
+      : (this.data.dockApps || []).find(function (it) { return it.id === id; });
+    if (!item || item.type === 'folder') return;
 
-    const ids = this.data.dockIds.slice();
-    const pos = ids.indexOf(id);
-    if (pos > -1) {
-      ids.splice(pos, 1);
-      this.updateDock(ids);
-    } else if (ids.length >= MAX_DOCK) {
-      return;
+    if (this.data.dockIds.indexOf(id) > -1) {
+      this._removeFromDock(id, this.data.currentPage, -1);
+    } else if ((this.data.dockApps || []).length < MAX_DOCK) {
+      this._addToDock(item, this.data.dockApps.length);
     } else {
-      ids.push(id);
-      this.updateDock(ids);
+      return;
     }
     if (wx.vibrateShort) wx.vibrateShort({ type: 'light' });
   },
@@ -671,11 +823,18 @@ Page({
           const count = this.data.pages.length;
           const page = this.data.currentPage + (dx < 0 ? 1 : -1);
           if (page >= 0 && page < count) {
+            this._itemSwipedAt = Date.now();
             this._dragTargetPage = page;
             start.targetPage = page;
             this.setData({ currentPage: page }, () => { this.measureRects(); this._flashDots(); });
-            if (wx.vibrateShort) wx.vibrateShort({ type: 'light' });
           }
+          return;
+        }
+        // 向上滑动：不响应（不进编辑、不拖动、不翻页）。
+        // 仅在未长按时抑制；按满 1 秒进入拖拽后，向上移动图标仍照常可用。
+        if (dy <= -24 && Math.abs(dy) > Math.abs(dx) * 1.2) {
+          this._cancelLongPress();
+          start.swiped = true;
           return;
         }
         // 向下滑动进入搜索仅限非编辑态：编辑态下垂直拖动是排序手势，不能冲突
@@ -762,6 +921,17 @@ Page({
       // 覆盖合并 / 切页 / Dock：回到真实顺序，不留预览
       this._previewSlot = -1;
       previewPage = null;
+    }
+
+    // 从 Dock 拖到桌面：按当前页槽位实时让位预览，松手插到同一位置。
+    // 之前没有这一步，dropIndex 恒为 -1，导致图标总是追加到桌面末尾且看起来像「新增」。
+    if (start.source === 'dock' && !overDock && dragItem && dropIndex < 0) {
+      dropIndex = this._findDropIndex(judge.x, judge.y, -1);
+      if (dropIndex >= 0) {
+        const arr = (this.data.pages[this.data.currentPage] || []).slice();
+        arr.splice(Math.max(0, Math.min(dropIndex, arr.length)), 0, dragItem);
+        previewPage = arr;
+      }
     }
     const previewChanged = (previewPage || null) !== (this.data.previewPage || null);
 
@@ -1040,7 +1210,7 @@ Page({
           newFolder = {
             type: 'folder',
             id: 'folder_' + Date.now(),
-            name: '文件夹',
+            name: this._uniqueName('文件夹'),
             children: [hitItem, moved]
           };
           const idx = page.indexOf(hitItem);
@@ -1144,16 +1314,13 @@ Page({
       return;
     }
 
-    const pages = clonePages(this.data.pages);
-    const dockIds = this.data.dockIds.slice();
-
     // ---------- 落在底部 Dock ----------
     if (overDock) {
       const dockIndex = this._dockIndexAt(pointTouch);
-      const draggedLoc = findInPages(pages, start.id);
+      const draggedLoc = findInPages(this.data.pages, start.id);
       const dragged = start.source === 'dock'
         ? this.data.dockApps[start.dockIndex]
-        : (draggedLoc ? pages[draggedLoc.page][draggedLoc.index] : null);
+        : (draggedLoc ? this.data.pages[draggedLoc.page][draggedLoc.index] : null);
       if (!dragged) {
         this.setData(reset);
         return;
@@ -1170,35 +1337,26 @@ Page({
         return;
       }
 
-      // 桌面图标拖入 Dock：加入常用（保留桌面图标），按落点槽位插入。
-      // 落在已有图标上也按插入处理，不再误合并成文件夹——用户要的是「拖入常用框」。
-      if (dockIds.indexOf(start.id) === -1 && dockIds.length < MAX_DOCK) {
-        const insertAt = dockIndex >= 0 ? dockIndex : dockIds.length;
-        dockIds.splice(Math.min(insertAt, dockIds.length), 0, start.id);
-        this.updateDock(dockIds);
-        if (wx.vibrateShort) wx.vibrateShort({ type: 'medium' });
+      // 桌面图标拖入 Dock：从桌面摘除，图标只归 Dock（Dock 是桌面的延伸）。
+      // 落在已有图标上也按插入处理，不再误合并成文件夹。
+      const insertAt = dockIndex >= 0 ? dockIndex : this.data.dockApps.length;
+      if (this._addToDock(dragged, insertAt) && wx.vibrateShort) {
+        wx.vibrateShort({ type: 'medium' });
       }
       this.setData(reset);
       return;
     }
 
-    // ---------- 从 Dock 拖回桌面 ----------
+    // ---------- 从 Dock 拖回桌面：从 Dock 摘除，落到当前桌面的指定槽位 ----------
     if (start.source === 'dock') {
-      const item = this.data.dockApps[start.dockIndex];
-      if (!item) {
-        this.setData(reset);
-        return;
+      if (this._removeFromDock(start.id, this.data.currentPage, this.data.dropIndex) && wx.vibrateShort) {
+        wx.vibrateShort({ type: 'medium' });
       }
-      const destPage = Math.min(this.data.currentPage, pages.length - 1);
-      const targetPageItems = pages[destPage] || [];
-      let dest = this.data.dropIndex;
-      if (dest < 0 || dest > targetPageItems.length) dest = targetPageItems.length;
-      targetPageItems.splice(dest, 0, JSON.parse(JSON.stringify(item)));
       this.setData(reset);
-      this.applyLayout(pages, { current: destPage });
-      this.updateDock(dockIds.filter(function (id) { return id !== item.id; }));
       return;
     }
+
+    const pages = clonePages(this.data.pages);
 
     // ---------- 桌面内拖拽 ----------
     const fromPage = Math.min(start.page, pages.length - 1);
@@ -1264,9 +1422,17 @@ Page({
     this._lastTapId = id;
     this._lastTapAt = now;
 
+    // 设置是系统按钮：任何状态点击都打开主题设置，不跳转、不弹普通编辑面板
+    if (id === 'settings') {
+      this.openThemePanel();
+      return;
+    }
+
     const found = findInPages(this.data.pages, id);
-    if (!found) return;
-    const item = this.data.pages[found.page][found.index];
+    const item = found
+      ? this.data.pages[found.page][found.index]
+      : (this.data.dockApps || []).find(function (it) { return it.id === id; });
+    if (!item) return;
 
     // 文件夹一律打开文件夹面板；主屏处于编辑态时，内部图标也进入抖动编辑态
     if (item.type === 'folder') {
@@ -1293,7 +1459,7 @@ Page({
     if (!setting.to) setting.to = '#779F85';
     if (!setting.icon) setting.icon = '';
     if (wx.vibrateShort) wx.vibrateShort({ type: 'light' });
-    this.setData({ setting: setting, settingMode: 'edit', settingStepsOpen: false });
+    this.setData({ setting: setting, settingMode: 'edit', settingStepsOpen: false, settingNameError: false });
   },
 
   // 顶栏加号：新增小程序到当前桌面
@@ -1310,13 +1476,14 @@ Page({
         to: '#779F85'
       },
       settingMode: 'new',
-      settingStepsOpen: false
+      settingStepsOpen: false,
+      settingNameError: false
     });
     if (wx.vibrateShort) wx.vibrateShort({ type: 'light' });
   },
 
   closeSetting() {
-    this.setData({ setting: null, settingStepsOpen: false });
+    this.setData({ setting: null, settingStepsOpen: false, settingNameError: false });
   },
 
   onSettingInput(e) {
@@ -1327,6 +1494,7 @@ Page({
     // 简称不再逐字截断：拼音输入法需要先打出多个字母再选字，
     // 若限制 1 个字符会导致无法输入中文。失焦时再取第一个字。
     patch['setting.' + field] = value;
+    if (field === 'name') patch.settingNameError = false;
     this.setData(patch);
   },
 
@@ -1416,6 +1584,12 @@ Page({
     if (!link) {
       return;
     }
+    // 名称是用户识别图标的唯一标识：桌面、文件夹、Dock 全部不允许重名
+    if (this._nameExists(name, this.data.settingMode === 'new' ? null : s.id)) {
+      this.setData({ settingNameError: true });
+      wx.showToast({ title: '名称已存在，请换一个', icon: 'none' });
+      return;
+    }
 
     if (this.data.settingMode === 'new') {
       const item = {
@@ -1440,7 +1614,7 @@ Page({
       } else {
         pages[target].push(item);
       }
-      this.setData({ setting: null, settingStepsOpen: false });
+      this.setData({ setting: null, settingStepsOpen: false, settingNameError: false });
       this.applyLayout(pages, { current: target });
       return;
     }
@@ -1461,7 +1635,7 @@ Page({
         demo: canLaunch ? false : pages[loc.page][loc.index].demo
       });
       pages[loc.page][loc.index] = updated;
-      this.setData({ setting: null, settingStepsOpen: false });
+      this.setData({ setting: null, settingStepsOpen: false, settingNameError: false });
       this.applyLayout(pages);
       return;
     }
@@ -1474,14 +1648,25 @@ Page({
         folder.children[childIdx] = Object.assign({}, folder.children[childIdx], patch, {
           demo: canLaunch ? false : folder.children[childIdx].demo
         });
-        this.setData({ setting: null, settingStepsOpen: false });
-        this.applyLayout(this._folderItemsWith(folder));
+        this.setData({ setting: null, settingStepsOpen: false, settingNameError: false });
+        this._applyFolder(folder);
         this.setFolder(folder, {
           editing: this.data.folderEditing,
           current: this.data.folderCurrent
         });
         return;
       }
+    }
+    // Dock 里的图标不在 pages 顶层：写回 Dock 本体
+    const dock = (this.data.dockApps || []).slice();
+    const dockIdx = indexOfId(dock, s.id);
+    if (dockIdx > -1) {
+      dock[dockIdx] = Object.assign({}, dock[dockIdx], patch, {
+        demo: canLaunch ? false : dock[dockIdx].demo
+      });
+      this.setData({ setting: null, settingStepsOpen: false, settingNameError: false });
+      this.setDockItems(dock);
+      return;
     }
     this.closeSetting();
   },
@@ -1559,6 +1744,30 @@ Page({
     if (id) this._handleItemTap(id);
   },
 
+  // ---------- 主题设置 ----------
+  openThemePanel() {
+    this.setData({ themePanel: true });
+  },
+  closeThemePanel() {
+    this.setData({ themePanel: false });
+  },
+  setTheme(e) {
+    const theme = e.currentTarget.dataset.theme === 'light' ? 'light' : 'dark';
+    if (theme === this.data.theme) return;
+    saveTheme(theme);
+    this.setData({ theme: theme }, () => { this._applyThemeBg(theme); });
+  },
+  _applyThemeBg(theme) {
+    const light = theme === 'light';
+    try {
+      wx.setBackgroundColor({
+        backgroundColor: light ? '#F6F3ED' : '#0E0F13',
+        backgroundColorTop: light ? '#F6F3ED' : '#23252B',
+        backgroundColorBottom: light ? '#F6F3ED' : '#0E0F13'
+      });
+    } catch (e) {}
+  },
+
   // ---------- 文件夹面板 ----------
   setFolder(folder, options) {
     if (!folder) {
@@ -1572,6 +1781,8 @@ Page({
       return;
     }
     const opts = options || {};
+    // 记录进入面板时的名称，改名冲突时可回退
+    this._folderOriginalName = folder.name || '';
     const pages = chunk(folder.children || [], FOLDER_PAGE_SIZE);
     const current = Math.min(Math.max(opts.current || 0, 0), pages.length - 1);
     // 桌面与文件夹编辑态严格同步（和 iPhone 一致）：显式指定时以指定值为准，
@@ -1607,7 +1818,14 @@ Page({
       return;
     }
     if (!folder.name.trim()) folder.name = '文件夹';
-    this.applyLayout(this._folderItemsWith(folder));
+    if (this._nameExists(folder.name, folder.id)) {
+      folder.name = this._folderOriginalName || '文件夹';
+      wx.showToast({ title: '名称已存在，请换一个', icon: 'none' });
+      this.setData({ folder: folder });
+      return;
+    }
+    this._applyFolder(folder);
+    this._folderOriginalName = folder.name;
     this.setData({ folder: folder });
   },
 
@@ -1631,6 +1849,22 @@ Page({
         return item.type === 'folder' && item.id === folder.id ? folder : item;
       });
     });
+  },
+
+  // 文件夹也可能在 Dock 里：写回时桌面和 Dock 两侧都要同步
+  _folderDockWith(folder) {
+    return (this.data.dockApps || []).map(function (it) {
+      return it.type === 'folder' && it.id === folder.id ? folder : it;
+    });
+  },
+
+  _folderStateWith(folder) {
+    return { pages: this._folderItemsWith(folder), dock: this._folderDockWith(folder) };
+  },
+
+  _applyFolder(folder, options) {
+    const state = this._folderStateWith(folder);
+    this._commit(state.pages, state.dock, options);
   },
 
   onFolderSwiperChange(e) {
@@ -1700,6 +1934,11 @@ Page({
     if (this._lastTapId === id && now - (this._lastTapAt || 0) < 400) return;
     this._lastTapId = id;
     this._lastTapAt = now;
+    // 设置是系统按钮：文件夹内点击同样打开主题设置
+    if (id === 'settings') {
+      this.openThemePanel();
+      return;
+    }
     const index = this._folderChildIndex(id);
     const item = this.data.folder && this.data.folder.children[index];
     if (!item) return;
@@ -1796,8 +2035,14 @@ Page({
           if (page >= 0 && page < count) {
             this._folderSwipedAt = Date.now();
             this.setData({ folderCurrent: page }, () => { this.measureRects(); });
-            if (wx.vibrateShort) wx.vibrateShort({ type: 'light' });
           }
+          return;
+        }
+        // 向上滑动：不响应（不进编辑、不拖动、不翻页）。
+        // 仅在未长按时抑制；按满 1 秒进入拖拽后，向上移动图标仍照常可用。
+        if (dy <= -24 && Math.abs(dy) > Math.abs(dx) * 1.2) {
+          this._cancelLongPress();
+          s.swiped = true;
           return;
         }
       }
@@ -1908,7 +2153,7 @@ Page({
           for (let i = 0; i < previewFinal.length; i++) base[start + i] = previewFinal[i];
           f.children = base;
           this.setData(reset);
-          this.applyLayout(this._folderItemsWith(f));
+          this._applyFolder(f);
           this.setFolder(f, { editing: true, current: this.data.folderCurrent });
           if (wx.vibrateShort) wx.vibrateShort({ type: 'light' });
           return;
@@ -1929,23 +2174,16 @@ Page({
     const idx = indexOfId(f.children || [], id);
     if (idx < 0) { this.setData(reset); return; }
     const moved = f.children.splice(idx, 1)[0];
-    let pages = this._folderItemsWith(f);
+    const state = this._folderStateWith(f);
+    let pages = state.pages;
+    let dock = state.dock;
 
-    let dest = Math.min(this.data.currentPage, pages.length - 1);
-    if (dest < 0) dest = 0;
-    if (!pages[dest]) pages[dest] = [];
-    let insertAt = pages[dest].length;
+    let insertAt = -1;
     if (point && this._rects && this._rects.length) {
       const judge = this._judgePoint(point.x, point.y);
-      const at = this._findDropIndex(judge.x, judge.y, -1);
-      if (at >= 0) insertAt = Math.max(0, Math.min(at, pages[dest].length));
+      insertAt = this._findDropIndex(judge.x, judge.y, -1);
     }
-    if (pages[dest].length >= HOME_PAGE_SIZE) {
-      pages.splice(dest + 1, 0, [moved]);
-      dest += 1;
-    } else {
-      pages[dest].splice(insertAt, 0, moved);
-    }
+    const dest = this._placeOnCurrentPage(pages, moved, insertAt);
 
     const emptied = !f.children.length;
     if (emptied) {
@@ -1953,12 +2191,12 @@ Page({
         return page.filter(function (item) { return item.id !== f.id; });
       }).filter(function (page) { return page.length > 0; });
       if (!pages.length) pages = [[]];
+      dock = dock.filter(function (it) { return it.id !== f.id; });
     }
 
     this.setData(reset);
-    this.applyLayout(pages, { current: Math.min(dest, pages.length - 1) });
+    this._commit(pages, dock, { current: Math.min(dest, pages.length - 1) });
     if (emptied) {
-      this.syncDockAfterDelete(f.id);
       this.setFolder(null);
     } else {
       this.setFolder(f, { editing: true, current: this.data.folderCurrent });
@@ -1967,6 +2205,7 @@ Page({
   },
 
   _removeFolderChild(id) {
+    if (id === 'settings') return; // 系统按钮不可删除
     const child = this.data.folder && this.data.folder.children[this._folderChildIndex(id)];
     this.confirmDelete(child && child.name, () => {
       const f = this.data.folder;
@@ -1975,7 +2214,7 @@ Page({
       if (idx < 0) return;
       f.children.splice(idx, 1);
       if (this._cleanupFolderIfEmpty(f)) return;
-      this.applyLayout(this._folderItemsWith(f));
+      this._applyFolder(f);
       this.syncDockAfterDelete(id);
       this.setFolder(f, { editing: true, current: this.data.folderCurrent });
       if (wx.vibrateShort) wx.vibrateShort({ type: 'light' });
@@ -2027,18 +2266,20 @@ Page({
 
     if (index === 0) {
       const moved = f.children.splice(idx, 1)[0];
+      const state = this._folderStateWith(f);
+      let pages = state.pages;
+      let dock = state.dock;
+      const dest = this._placeOnCurrentPage(pages, moved, -1);
       if (!f.children.length) {
-        let cleaned = this.data.pages.map(function (page) {
+        pages = pages.map(function (page) {
           return page.filter(function (item) { return item.id !== f.id; });
         }).filter(function (page) { return page.length > 0; });
-        if (!cleaned.length) cleaned = [[]];
-        const result = appendToPages(cleaned, moved);
-        this.applyLayout(result.pages, { current: result.page });
-        this.syncDockAfterDelete(f.id);
+        if (!pages.length) pages = [[]];
+        dock = dock.filter(function (it) { return it.id !== f.id; });
+        this._commit(pages, dock, { current: Math.min(dest, pages.length - 1) });
         this.setFolder(null);
       } else {
-        const result = appendToPages(this._folderItemsWith(f), moved);
-        this.applyLayout(result.pages, { current: result.page });
+        this._commit(pages, dock, { current: dest });
         this.setFolder(f, { editing: false });
       }
     } else if (index === 1) {

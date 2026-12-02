@@ -1,4 +1,4 @@
-<view class="screen">
+<view class="screen {{theme === 'light' ? 'theme-light' : ''}}">
   <!-- 顶部安全区占位（不显示状态栏内容） -->
   <view style="height:{{statusBarHeight}}px"></view>
 
@@ -30,6 +30,7 @@
       bindchange="onSwiperChange"
       disable-touch="{{dragging}}"
       indicator-dots="{{false}}"
+      easing-function="linear"
       duration="200"
     >
       <swiper-item wx:for="{{pages}}" wx:for-item="page" wx:for-index="pageIndex" wx:key="*this">
@@ -58,7 +59,7 @@
             bindtouchend="onItemTouchEnd"
             bindtouchcancel="onItemTouchEnd"
           >
-            <view wx:if="{{editing}}" class="minus" catchtouchstart="noop" catchtouchend="removeItem" catchtap="noop" data-id="{{item.id}}">−</view>
+            <view wx:if="{{editing && item.id !== 'settings'}}" class="minus" catchtouchstart="noop" catchtouchend="removeItem" catchtap="noop" data-id="{{item.id}}">−</view>
             <view
               class="app-icon {{item.type === 'folder' ? 'folder-icon' : ''}}"
               style="background:{{item.icon ? 'transparent' : (item.type === 'folder' ? 'rgba(255,255,255,0.62)' : 'linear-gradient(145deg, ' + item.from + ', ' + item.to + ')')}}"
@@ -120,7 +121,7 @@
         bindtouchend="onSearchItemTouchEnd"
         bindtouchcancel="onSearchItemTouchEnd"
       >
-        <view wx:if="{{editing}}" class="minus" catchtouchstart="noop" catchtouchend="removeItem" catchtap="noop" data-id="{{item.id}}">−</view>
+        <view wx:if="{{editing && item.id !== 'settings'}}" class="minus" catchtouchstart="noop" catchtouchend="removeItem" catchtap="noop" data-id="{{item.id}}">−</view>
         <view
           class="app-icon {{item.type === 'folder' ? 'folder-icon' : ''}}"
           style="background:{{item.icon ? 'transparent' : (item.type === 'folder' ? 'rgba(255,255,255,0.62)' : 'linear-gradient(145deg, ' + item.from + ', ' + item.to + ')')}}"
@@ -196,7 +197,7 @@
     <view
       wx:for="{{dragging && previewDock ? previewDock : dockApps}}"
       wx:key="id"
-      class="dock-item {{dockDropIndex === index && dragging && !previewDock ? 'dock-item-target' : ''}}"
+      class="dock-item {{editing ? 'jiggling' : ''}} {{dockDropIndex === index && dragging && !previewDock ? 'dock-item-target' : ''}}"
       hover-class="dock-item-hover"
       hover-stay-time="80"
       data-index="{{index}}"
@@ -207,6 +208,7 @@
       bindtouchend="onDockTouchEnd"
       bindtouchcancel="onDockTouchEnd"
     >
+      <view wx:if="{{editing && item.id !== 'settings'}}" class="minus dock-minus" catchtouchstart="noop" catchtouchend="removeItem" catchtap="noop" data-id="{{item.id}}">−</view>
       <view
         class="dock-icon {{item.type === 'folder' ? 'folder-icon' : ''}}"
         style="background:{{item.icon ? 'transparent' : (item.type === 'folder' ? 'rgba(255,255,255,0.62)' : 'linear-gradient(145deg, ' + item.from + ', ' + item.to + ')')}}"
@@ -251,7 +253,8 @@
         bindchange="onFolderSwiperChange"
         disable-touch="{{dragging}}"
         indicator-dots="{{false}}"
-        duration="220"
+        easing-function="linear"
+        duration="200"
       >
         <swiper-item wx:for="{{folderPages}}" wx:for-item="page" wx:for-index="pageIndex" wx:key="*this">
           <view class="folder-grid {{folderCurrent === pageIndex ? 'folder-grid-active' : ''}}">
@@ -268,7 +271,7 @@
               bindtouchend="onFolderItemTouchEnd"
               bindtouchcancel="onFolderItemTouchEnd"
             >
-              <view wx:if="{{folderEditing}}" class="minus" catchtouchstart="noop" catchtouchend="removeFolderItem" catchtap="noop" data-id="{{child.id}}">−</view>
+              <view wx:if="{{folderEditing && child.id !== 'settings'}}" class="minus" catchtouchstart="noop" catchtouchend="removeFolderItem" catchtap="noop" data-id="{{child.id}}">−</view>
               <view class="app-icon" style="background:{{child.icon ? 'transparent' : 'linear-gradient(145deg, ' + child.from + ', ' + child.to + ')'}}">
                 <image wx:if="{{child.icon}}" class="app-icon-img" src="{{child.icon}}" mode="aspectFill" />
                 <text wx:else class="app-glyph">{{child.glyph}}</text>
@@ -312,6 +315,7 @@
         data-field="name"
         confirm-type="done"
       />
+      <text wx:if="{{settingNameError}}" class="setting-name-error">名称已存在，请换一个</text>
 
       <!-- 小程序链接（短链，跳转无需白名单） -->
       <view class="setting-label">小程序链接</view>
@@ -416,6 +420,25 @@
         catchtap="onActionSheetItem"
       >{{item}}</view>
       <view class="action-cancel" hover-class="action-cancel-hover" catchtap="hideActionSheet">取消</view>
+    </view>
+  </view>
+
+  <!-- 主题设置面板：深色 / 浅色 -->
+  <view class="folder-mask overlay {{themePanel ? 'overlay-show' : 'overlay-hide'}}" bindtap="closeThemePanel">
+    <view wx:if="{{themePanel}}" class="setting-panel theme-panel" catchtap="noop">
+      <view class="setting-title">主题设置</view>
+      <view class="setting-subtitle">选择你喜欢的外观</view>
+      <view class="theme-option {{theme === 'dark' ? 'theme-option-active' : ''}}" data-theme="dark" hover-class="theme-option-hover" bindtap="setTheme">
+        <view class="theme-swatch theme-swatch-dark"></view>
+        <text class="theme-option-name">深色</text>
+        <text wx:if="{{theme === 'dark'}}" class="theme-check">✓</text>
+      </view>
+      <view class="theme-option {{theme === 'light' ? 'theme-option-active' : ''}}" data-theme="light" hover-class="theme-option-hover" bindtap="setTheme">
+        <view class="theme-swatch theme-swatch-light"></view>
+        <text class="theme-option-name">浅色</text>
+        <text wx:if="{{theme === 'light'}}" class="theme-check">✓</text>
+      </view>
+      <view class="theme-hint">设置会自动保存在本机</view>
     </view>
   </view>
 </view>

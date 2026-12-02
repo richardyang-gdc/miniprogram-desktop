@@ -4,10 +4,10 @@
   ],
   "window": {
     "navigationStyle": "custom",
-    "backgroundColor": "#EAE6DD",
-    "backgroundColorTop": "#F6F3ED",
-    "backgroundColorBottom": "#DEE4E0",
-    "backgroundTextStyle": "dark"
+    "backgroundColor": "#0E0F13",
+    "backgroundColorTop": "#23252B",
+    "backgroundColorBottom": "#0E0F13",
+    "backgroundTextStyle": "light"
   },
   "navigateToMiniProgramAppIdList": [
     "wx0000000000000001",
