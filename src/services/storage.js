@@ -141,8 +141,8 @@ function saveState(state, options) {
 }
 
 /**
- * 导出配置：JSON 含 app / version / exportedAt / state。
- * 直接序列化整个 state（含 features），未来新增功能数据自动覆盖。
+ * 序列化 state：JSON 含 app / version / exportedAt / state。
+ * 直接序列化整个 state（含 features），供本地快照备份使用；未来新增功能数据自动覆盖。
  */
 function exportState(state) {
   return JSON.stringify({
@@ -154,7 +154,7 @@ function exportState(state) {
 }
 
 /**
- * 导入配置：解析 → 结构校验 → migrator → 落盘。
+ * 反序列化 state：解析 → 结构校验 → migrator → 落盘（供快照恢复使用）。
  * 错误返回 { ok:false, error }，且不改动现有数据。
  */
 function importState(text, currentState) {

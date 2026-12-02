@@ -5,12 +5,12 @@
  * 不改页面代码。页面侧只遍历 actions / settingsRows / hooks，不含任何功能-specific 分支。
  */
 
-const importExport = require('../features/import-export.js');
 const theme = require('../features/theme.js');
+const backup = require('../features/backup.js');
 
 const features = [
   theme,
-  importExport
+  backup
 ];
 
 function all() {

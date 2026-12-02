@@ -413,51 +413,6 @@ test('修复：miniapp 图标走真实跳转，不被误判为不支持类型', 
   }
 });
 
-test('修复：本地配置备份文件可覆盖写入、读取，缺失时给出明确提示', function () {
-  const files = {};
-  const oldEnv = global.wx.env;
-  const oldFS = global.wx.getFileSystemManager;
-  global.wx.env = { USER_DATA_PATH: 'wxfile://usr' };
-  global.wx.getFileSystemManager = function () {
-    return {
-      writeFileSync: function (p, data) { files[p] = data; },
-      accessSync: function (p) {
-        if (!Object.prototype.hasOwnProperty.call(files, p)) {
-          const e = new Error('no such file');
-          e.errMsg = 'accessSync:fail no such file';
-          throw e;
-        }
-      },
-      readFileSync: function (p) { return files[p]; }
-    };
-  };
-  try {
-    const backup = require('../src/services/local-backup.js');
-    assert.strictEqual(backup.filePath(), 'wxfile://usr/manager-config.json');
-    assert.strictEqual(backup.write('{"version":3}').ok, true);
-    assert.strictEqual(backup.read().text, '{"version":3}');
-    // 覆盖写同一文件，不产生第二份
-    assert.strictEqual(backup.write('{"version":4}').ok, true);
-    assert.strictEqual(Object.keys(files).length, 1);
-    delete files['wxfile://usr/manager-config.json'];
-    const missing = backup.read();
-    assert.strictEqual(missing.ok, false);
-    assert.ok(/导出配置/.test(missing.error), '缺失提示应引导先导出配置');
-  } finally {
-    global.wx.env = oldEnv;
-    global.wx.getFileSystemManager = oldFS;
-  }
-});
-
-test('修复：导入导出模块不再读取剪贴板', function () {
-  const fs = require('fs');
-  const path = require('path');
-  const source = fs.readFileSync(path.join(__dirname, '../src/features/import-export.js'), 'utf8');
-  assert.strictEqual(/wx\.getClipboardData\s*\(/.test(source), false, '不得调用 wx.getClipboardData');
-  assert.strictEqual(/wx\.setClipboardData\s*\(/.test(source), false, '导出应写本地文件而非剪贴板');
-  assert.ok(/title:\s*'导入成功'/.test(source), '导入成功后应给出轻提示');
-});
-
 test('阶段二：theme Feature 已注册，settingsRows 提供 choice 行', function () {
   assert.ok(features.getAction('theme', 'openTheme'), 'theme 的 openTheme action 未注册');
   const rows = features.getSettingsRows().filter(function (r) { return r.type === 'choice' && r.group === 'theme'; });
@@ -465,6 +420,48 @@ test('阶段二：theme Feature 已注册，settingsRows 提供 choice 行', fun
   assert.deepStrictEqual(rows.map(function (r) { return r.value; }), ['dark', 'light']);
   // hidden action 不出现在渲染按钮列表
   assert.strictEqual(features.getActions().some(function (a) { return a.id === 'openTheme'; }), false);
+});
+
+test('阶段四 4.3：backup Feature 已注册，actions 提供备份/恢复两个入口', function () {
+  const backupFeature = require('../src/features/backup.js');
+  assert.strictEqual(backupFeature.id, 'backup');
+  assert.strictEqual(backupFeature.MAX_SNAPSHOTS, 5);
+  const ids = features.getActions().map(function (a) { return a.id; });
+  assert.strictEqual(ids.indexOf('backupSave') > -1, true, '备份按钮未注册');
+  assert.strictEqual(ids.indexOf('backupRestore') > -1, true, '恢复按钮未注册');
+  // hidden 的 openTheme 仍不渲染
+  assert.strictEqual(ids.indexOf('openTheme'), -1);
+});
+
+test('阶段四 4.3：addSnapshot 最多保留 5 条、最新在前、数据写入 features.backup', function () {
+  const backupFeature = require('../src/features/backup.js');
+  const base = { version: 3, pages: [[{ id: 'a', type: 'app', name: 'A' }]], dock: [], recent: [], settings: { theme: 'dark' }, features: {} };
+  let state = Object.assign({}, base, { features: {} });
+  for (let i = 1; i <= 7; i++) {
+    const next = backupFeature.addSnapshot(state, 1700000000000 + i * 1000);
+    state = Object.assign({}, state, { features: Object.assign({}, state.features, { backup: next }) });
+  }
+  const list = state.features.backup.snapshots;
+  assert.strictEqual(list.length, 5, '最多保留 5 条快照');
+  assert.ok(list[0].time > list[1].time, '最新快照排在最前');
+  assert.ok(/^\d{2}-\d{2} \d{2}:\d{2}:\d{2}$/.test(list[0].label), '时间标签格式应可读');
+  // 快照文本排除 backup 自身，避免嵌套膨胀
+  const payload = JSON.parse(list[0].text);
+  assert.strictEqual(payload.state.features.backup, undefined, '快照不应嵌套 backup 列表');
+});
+
+test('阶段四 4.3：快照列表随 storage 序列化完整往返', function () {
+  resetStore();
+  const backupFeature = require('../src/features/backup.js');
+  const base = { version: 3, pages: [[{ id: 'a', type: 'app', name: 'A' }]], dock: [], recent: [], settings: { theme: 'dark' }, features: {} };
+  const snap = backupFeature.addSnapshot(base, 1700000000000);
+  const state = Object.assign({}, base, { features: Object.assign({}, base.features, { backup: snap }) });
+  const saved = storage.saveState(state);
+  const text = storage.exportState(saved);
+  const imported = storage.importState(text, null);
+  assert.strictEqual(imported.ok, true);
+  assert.strictEqual(imported.state.features.backup.snapshots.length, 1);
+  assert.strictEqual(imported.state.features.backup.snapshots[0].text, snap.snapshots[0].text);
 });
 
 skip('确认弹窗属 UI 行为，放入真机验收（导出/导入二次确认不在此测）');
