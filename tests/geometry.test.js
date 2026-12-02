@@ -8,6 +8,7 @@
 
 'use strict';
 const assert = require('assert');
+const geo = require('../src/services/geometry.js');
 
 let passed = 0;
 let skipped = 0;
@@ -55,7 +56,7 @@ const folderRects = [
 ];
 const folderIds = ['a', 'b', 'c', 'd'];
 
-// ---------- 待填充的断言清单：输入与期望见基线快照第 2 节 ----------
+// ---------- 真实断言：输入与期望逐条取自 基线快照.md 第 2 节（冻结期望） ----------
 console.log('geometry.test.js');
 
 test('测试骨架可运行：基线样例结构有效（6 + 4 + 4 个 rect）', function () {
@@ -67,29 +68,63 @@ test('测试骨架可运行：基线样例结构有效（6 + 4 + 4 个 rect）',
 });
 
 // findDropIndex(rects, ids, x, y, selfIndex)
-skip('#1  findDropIndex  130,250,self=0  → 0');
-skip('#2  findDropIndex  190,250,self=0  → 1');
-skip('#3  findDropIndex  30,250,self=2   → 0');
-skip('#4  findDropIndex  290,250,self=0  → 2');
-skip('#5  findDropIndex  空 rects        → -1');
-skip('#6  findDropIndex  仅自身          → 1');
+test('#1  findDropIndex  130,250,self=0  → 0', function () {
+  assert.strictEqual(geo.findDropIndex(rects, ids, 130, 250, 0), 0);
+});
+test('#2  findDropIndex  190,250,self=0  → 1', function () {
+  assert.strictEqual(geo.findDropIndex(rects, ids, 190, 250, 0), 1);
+});
+test('#3  findDropIndex  30,250,self=2   → 0', function () {
+  assert.strictEqual(geo.findDropIndex(rects, ids, 30, 250, 2), 0);
+});
+test('#4  findDropIndex  290,250,self=0  → 2', function () {
+  assert.strictEqual(geo.findDropIndex(rects, ids, 290, 250, 0), 2);
+});
+test('#5  findDropIndex  空 rects        → -1', function () {
+  assert.strictEqual(geo.findDropIndex([], ids, 100, 100, 0), -1);
+});
+test('#6  findDropIndex  仅自身          → 1（当前真实行为，非 0）', function () {
+  assert.strictEqual(geo.findDropIndex([rects[0]], ['a'], 60, 250, 0), 1);
+});
 
 // findDockDropIndex(dockRects, x, y, selfIndex)
-skip('#7  findDockDropIndex  120,730,self=0 → 0');
-skip('#8  findDockDropIndex  240,730,self=0 → 2');
-skip('#9  findDockDropIndex  35,730,self=3  → 0');
+test('#7  findDockDropIndex  120,730,self=0 → 0', function () {
+  assert.strictEqual(geo.findDockDropIndex(dockRects, 120, 730, 0), 0);
+});
+test('#8  findDockDropIndex  240,730,self=0 → 2', function () {
+  assert.strictEqual(geo.findDockDropIndex(dockRects, 240, 730, 0), 2);
+});
+test('#9  findDockDropIndex  35,730,self=3  → 0', function () {
+  assert.strictEqual(geo.findDockDropIndex(dockRects, 35, 730, 3), 0);
+});
 
 // findCoverIndex(rects, ids, x, y, selfId)
-skip('#10 findCoverIndex  160,231,self=a → 1');
-skip('#11 findCoverIndex  160,300,self=a → -1');
-skip('#12 findCoverIndex  60,231,self=a  → -1');
+test('#10 findCoverIndex  160,231,self=a → 1', function () {
+  assert.strictEqual(geo.findCoverIndex(rects, ids, 160, 231, 'a'), 1);
+});
+test('#11 findCoverIndex  160,300,self=a → -1', function () {
+  assert.strictEqual(geo.findCoverIndex(rects, ids, 160, 300, 'a'), -1);
+});
+test('#12 findCoverIndex  60,231,self=a  → -1（排除自身）', function () {
+  assert.strictEqual(geo.findCoverIndex(rects, ids, 60, 231, 'a'), -1);
+});
 
 // findFolderDropIndex(rects, ids, x, y, selfIndex)
-skip('#13 findFolderDropIndex  160,250,self=0 → 1');
-skip('#14 findFolderDropIndex  120,250,self=0 → 1');
-skip('#15 findFolderDropIndex  145,300,self=0 → 1');
-skip('#16 findFolderDropIndex  空 rects       → -1');
+test('#13 findFolderDropIndex  160,250,self=0 → 1', function () {
+  assert.strictEqual(geo.findFolderDropIndex(folderRects, folderIds, 160, 250, 0), 1);
+});
+test('#14 findFolderDropIndex  120,250,self=0 → 1', function () {
+  assert.strictEqual(geo.findFolderDropIndex(folderRects, folderIds, 120, 250, 0), 1);
+});
+test('#15 findFolderDropIndex  145,300,self=0 → 1', function () {
+  assert.strictEqual(geo.findFolderDropIndex(folderRects, folderIds, 145, 300, 0), 1);
+});
+test('#16 findFolderDropIndex  空 rects       → -1', function () {
+  assert.strictEqual(geo.findFolderDropIndex([], [], 100, 100, 0), -1);
+});
 
-skip('judgePoint(123,456) → {x:123,y:456}');
+test('judgePoint(123,456) → {x:123,y:456}', function () {
+  assert.deepStrictEqual(geo.judgePoint(123, 456), { x: 123, y: 456 });
+});
 
 console.log('\n汇总: PASS=' + passed + '  SKIP=' + skipped + '  FAIL=' + failed);

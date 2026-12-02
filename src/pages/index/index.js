@@ -25,6 +25,8 @@ const appItem = require('../../model/app-item.js');
 const itemKinds = require('../../registry/item-kinds.js');
 // @deprecated 阶段三 3.2.1：手势识别抽离到 gesture.js，下方三处入口为薄封装
 const gesture = require('../../services/gesture.js');
+// @deprecated 阶段三 3.2.2：几何判定抽离到 geometry.js，下方五个方法为薄封装（签名见基线快照.md）
+const geometry = require('../../services/geometry.js');
 
 const MAX_DOCK = 4;
 // 切桌面只认屏幕左右边缘的窄条；不再用相对位移判定，避免操作边缘图标就误切
@@ -937,62 +939,14 @@ Page({
   // 判定点用浮层中心(judge)。按列几何判断：浮层在某图标中心线的左半边→让出左侧位置，
   // 右半边→让出右侧位置；行间/空白则落到最近的槽位。
   _findDropIndex(judgeX, judgeY, selfIndex) {
-    const rects = this._rects || [];
-    if (!rects.length) return -1;
-
-    let nearest = -1;
-    let minDist = Infinity;
-    for (let i = 0; i < rects.length; i++) {
-      if (i === selfIndex) continue;
-      const r = rects[i];
-      if (!r) continue;
-      const cx = (r.left + r.right) / 2;
-      const cy = (r.top + r.bottom) / 2;
-      const dist = (judgeX - cx) * (judgeX - cx) + (judgeY - cy) * (judgeY - cy);
-      if (dist < minDist) {
-        minDist = dist;
-        nearest = i;
-      }
-    }
-    if (nearest < 0) return rects.length;
-
-    const r = rects[nearest];
-    const cx = (r.left + r.right) / 2;
-    // 左半边 → 插到该图标之前（让出左边位置）；右半边 → 插到其后（让出右边位置）
-    const after = judgeX > cx;
-
-    let slot = nearest + (after ? 1 : 0);
-    // 被拖动的图标本身占位：插入槽位越过自己时要抵消一位
-    if (selfIndex >= 0 && slot > selfIndex) slot -= 1;
-    const maxSlot = selfIndex >= 0 ? rects.length - 1 : rects.length;
-    return Math.max(0, Math.min(slot, maxSlot));
+    return geometry.findDropIndex(this._rects || [], null, judgeX, judgeY, selfIndex);
   },
 
   // Dock 横向让位：返回 0..dockApps.length 的插入槽位。
   // 判定用手指原始触点（浮层显示在手指上方，judge 点会落到 Dock 外面，不能用于 Dock）。
   // 浮层中心在某图标左半边→插到它之前（让出左边位置），右半边→插到它之后。
   _findDockDropIndex(clientX, clientY, selfIndex) {
-    const rects = this._dockItemRects || [];
-    if (!rects.length) return -1;
-    let nearest = -1;
-    let minDist = Infinity;
-    for (let i = 0; i < rects.length; i++) {
-      if (i === selfIndex) continue;
-      const r = rects[i];
-      if (!r) continue;
-      const cx = (r.left + r.right) / 2;
-      const cy = (r.top + r.bottom) / 2;
-      const dist = (clientX - cx) * (clientX - cx) + (clientY - cy) * (clientY - cy);
-      if (dist < minDist) { minDist = dist; nearest = i; }
-    }
-    if (nearest < 0) return rects.length;
-    const r = rects[nearest];
-    const cx = (r.left + r.right) / 2;
-    let slot = nearest + (clientX > cx ? 1 : 0);
-    // 被拖图标本身占一个位：插入槽位越过自己时抵消一位
-    if (selfIndex >= 0 && slot > selfIndex) slot -= 1;
-    const maxSlot = selfIndex >= 0 ? rects.length - 1 : rects.length;
-    return Math.max(0, Math.min(slot, maxSlot));
+    return geometry.findDockDropIndex(this._dockItemRects || [], clientX, clientY, selfIndex);
   },
 
   // 返回手指实际落在哪个图标的原始索引（-1 表示不在任何图标上）。
@@ -1042,31 +996,14 @@ Page({
   // 浮层已居中于手指触点（translate(-50%,-50%)），判定坐标就是触点本身。
   // 保留此方法作为统一入口，便于后续微调浮层偏移时只改一处。
   _judgePoint(clientX, clientY) {
-    return { x: clientX, y: clientY };
+    return geometry.judgePoint(clientX, clientY);
   },
 
   // 浮层图标是否「重叠覆盖」在某个图标上（覆盖=合并，否则=让位排序）。
   // 判定点用浮层中心(judge)，与用户看到的位置一致；重叠区放宽到图标中心 48%，
   // 让合并更容易触发。ids 为真实顺序，rects 为真实槽位几何。
   _findCoverIndex(judgeX, judgeY, selfId, ids, rects) {
-    const list = rects || [];
-    let best = -1;
-    let bestDist = Infinity;
-    for (let i = 0; i < list.length; i++) {
-      const r = list[i];
-      if (!r || (ids && ids[i] === selfId)) continue;
-      const w = r.right - r.left;
-      const iconH = Math.min(w, (r.bottom - r.top) * 0.62);
-      const cx = (r.left + r.right) / 2;
-      const cy = r.top + iconH / 2;
-      const nx = Math.abs(judgeX - cx) / (w * 0.48);
-      const ny = Math.abs(judgeY - cy) / (iconH * 0.48);
-      if (nx <= 1 && ny <= 1) {
-        const d = nx * nx + ny * ny;
-        if (d < bestDist) { bestDist = d; best = i; }
-      }
-    }
-    return best;
+    return geometry.findCoverIndex(rects || [], ids, judgeX, judgeY, selfId);
   },
 
   // tap 被微小 touchmove 抑制时的兜底：延迟让真实 tap 先走，不再额外弹确认框
@@ -1903,31 +1840,7 @@ Page({
   // ---------- 文件夹内图标拖拽：面板内让位排序 / 拖出面板外移到桌面 ----------
   // 文件夹内宫格槽位（当前页）：复用桌面左右/上下半边让位规则，几何来自 _folderItemRects
   _findFolderDropIndex(clientX, clientY, selfIndex) {
-    const rects = this._folderItemRects || [];
-    if (!rects.length) return -1;
-    let nearest = -1;
-    let minDist = Infinity;
-    for (let i = 0; i < rects.length; i++) {
-      if (i === selfIndex) continue;
-      const r = rects[i];
-      if (!r) continue;
-      const cx = (r.left + r.right) / 2;
-      const cy = (r.top + r.bottom) / 2;
-      const dist = (clientX - cx) * (clientX - cx) + (clientY - cy) * (clientY - cy);
-      if (dist < minDist) { minDist = dist; nearest = i; }
-    }
-    if (nearest < 0) return rects.length;
-    const r = rects[nearest];
-    const cx = (r.left + r.right) / 2;
-    const cy = (r.top + r.bottom) / 2;
-    // 同一行按左右半边；不同行按上下半边
-    const after = Math.abs(clientY - cy) < (r.bottom - r.top) / 2 && clientX > cx
-      ? true
-      : (Math.abs(clientX - cx) < (r.right - r.left) / 2 && clientY > cy);
-    let slot = nearest + (after ? 1 : 0);
-    if (selfIndex >= 0 && slot > selfIndex) slot -= 1;
-    const maxSlot = selfIndex >= 0 ? rects.length - 1 : rects.length;
-    return Math.max(0, Math.min(slot, maxSlot));
+    return geometry.findFolderDropIndex(this._folderItemRects || [], null, clientX, clientY, selfIndex);
   },
 
   onFolderItemTouchStart(e) {
