@@ -1,0 +1,449 @@
+/* 定时器：极简圆环，跟随桌面主题 */
+page {
+  height: 100%;
+  background: #0E0F13;
+}
+
+.timer-screen {
+  position: relative;
+  min-height: 100vh;
+  box-sizing: border-box;
+  overflow: hidden;
+  background: linear-gradient(165deg, #23252B 0%, #17191E 48%, #0E0F13 100%);
+  color: #F2F2F5;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+}
+
+/* ---------- 返回（与胶囊同高） ---------- */
+.back-btn {
+  position: absolute;
+  z-index: 20;
+  text-align: center;
+  font-size: 56rpx;
+  color: rgba(238, 238, 243, 0.9);
+  font-weight: 300;
+  transition: opacity 320ms ease;
+}
+
+/* ---------- 顶部 ---------- */
+/* 上边距由页面按胶囊实测位置动态下发（headerTop），保证整行落在返回按钮下方 */
+.timer-header {
+  width: 100%;
+  padding: 0 40rpx;
+  box-sizing: border-box;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  position: relative;
+  z-index: 2;
+  transition: opacity 320ms ease;
+}
+
+.mode-tabs {
+  position: relative;
+  display: flex;
+  /* 高度固定为 68rpx（tab 56rpx + 上下内边距各 6rpx），页面据此按「两个导航条高度」排版 */
+  height: 68rpx;
+  box-sizing: border-box;
+  background: rgba(255, 255, 255, 0.09);
+  border-radius: 36rpx;
+  padding: 6rpx;
+  box-shadow: inset 0 1rpx 2rpx rgba(255, 255, 255, 0.08);
+}
+
+/* 选中块：靠 transform 平移，切换是滑动的 */
+.mode-thumb {
+  position: absolute;
+  top: 6rpx;
+  bottom: 6rpx;
+  left: 6rpx;
+  width: calc((100% - 12rpx) / 3);
+  border-radius: 30rpx;
+  background: rgba(248, 248, 250, 0.94);
+  box-shadow: 0 2rpx 10rpx rgba(0, 0, 0, 0.18);
+  transition: transform 280ms cubic-bezier(0.4, 0, 0.2, 1);
+}
+
+.mode-tab {
+  position: relative;
+  z-index: 1;
+  flex: 1;
+  text-align: center;
+  height: 56rpx;
+  line-height: 56rpx;
+  padding: 0 30rpx;
+  font-size: 27rpx;
+  color: rgba(238, 238, 243, 0.66);
+  border-radius: 30rpx;
+  transition: color 200ms ease;
+}
+
+.mode-active {
+  color: #1A1B20;
+  font-weight: 500;
+}
+
+.menu-btn {
+  position: absolute;
+  right: 40rpx;
+  width: 56rpx;
+  height: 56rpx;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 9rpx;
+  color: rgba(238, 238, 243, 0.82);
+}
+
+.menu-line {
+  width: 36rpx;
+  height: 3rpx;
+  background: currentColor;
+  border-radius: 2rpx;
+}
+
+/* ---------- 圆环（直径 448rpx） ---------- */
+/* 环层铺满整屏，环在层内水平+垂直居中＝落在屏幕正中（任何机型都不假思索地居中）；层不拦点击 */
+.dial-layer {
+  position: absolute;
+  left: 0;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  z-index: 1;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  pointer-events: none;
+}
+
+.dial-wrap {
+  position: relative;
+  width: 448rpx;
+  height: 448rpx;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  pointer-events: auto;
+}
+
+/* 画布比环每边大 12rpx（合计 472rpx）：圆点压在环线上时不至于被画布边缘裁掉半边 */
+.dial-canvas {
+  position: absolute;
+  left: -12rpx;
+  top: -12rpx;
+  width: 472rpx;
+  height: 472rpx;
+}
+
+.time-wrap {
+  position: relative;
+  z-index: 2;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+}
+
+/* 环缩小后字号同比收敛，避免数字顶到环上 */
+.time-text {
+  /* 圆润字体：优先系统圆体（iOS 的 SF Pro Rounded / 部分安卓的圆体），否则回落系统无衬线 */
+  font-family: ui-rounded, "SF Pro Rounded", "PingFang SC", -apple-system, "Helvetica Neue", sans-serif;
+  font-size: 80rpx;   /* 原 100rpx 的 80% */
+  font-weight: 200;
+  letter-spacing: 2rpx;
+  line-height: 1;
+  font-variant-numeric: tabular-nums;
+}
+
+.time-sm {
+  font-size: 64rpx;   /* 原 80rpx 的 80% */
+}
+
+.phase-hint {
+  margin-top: 22rpx;
+  font-size: 26rpx;
+  color: rgba(238, 238, 243, 0.55);
+  letter-spacing: 4rpx;
+}
+
+/* ---------- 底部控制（贴底，离屏幕底部由页面按两个导航条高度下发） ---------- */
+/* 宽度锁死为圆环直径：最左按钮的左沿、最右按钮的右沿与环的外沿对齐 */
+.controls {
+  margin-top: auto;
+  width: 448rpx;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  transition: opacity 320ms ease;
+}
+
+/* 三个按钮按设计稿 1:1 还原：小圆 93rpx / 大圆 131rpx，行宽 448rpx 自动均分间隔（约 65rpx） */
+.round-btn {
+  width: 93rpx;
+  height: 93rpx;
+  border-radius: 50%;
+  background: rgba(255, 255, 255, 0.055);
+  border: 1rpx solid rgba(255, 255, 255, 0.16);
+  box-sizing: border-box;
+  color: rgba(240, 233, 218, 0.95);   /* 图标用 currentColor，跟随主题 */
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.round-active {
+  background: rgba(233, 227, 217, 0.14);
+  border-color: rgba(233, 227, 217, 0.46);
+}
+
+/* 音符：内联 SVG 描边图标（两个符头 + 符干 + 顶部横梁），与设计稿同款 */
+.note-icon {
+  width: 34rpx;
+  height: 34rpx;
+  background-repeat: no-repeat;
+  background-position: center;
+  background-size: 100% 100%;
+  background-image: url("data:image/svg+xml;base64,PHN2ZyB4bWxucz0naHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmcnIHZpZXdCb3g9JzAgMCA1MiA1MicgZmlsbD0nbm9uZScgc3Ryb2tlPScjRjBFOURBJyBzdHJva2Utd2lkdGg9JzQuNicgc3Ryb2tlLWxpbmVjYXA9J3JvdW5kJyBzdHJva2UtbGluZWpvaW49J3JvdW5kJz48cmVjdCB4PScxNycgeT0nNScgd2lkdGg9JzMyJyBoZWlnaHQ9JzEyJyByeD0nMycvPjxwYXRoIGQ9J00xNy41IDcuNVYzOCcvPjxwYXRoIGQ9J000OSA3LjVWMzAnLz48Y2lyY2xlIGN4PScxMC42JyBjeT0nNDEuNicgcj0nOCcvPjxjaXJjbGUgY3g9JzQxJyBjeT0nMzkuNScgcj0nOCcvPjwvc3ZnPg==");
+}
+
+/* 重置：圆角方框（描边 3.5rpx、圆角 10rpx，与设计稿一致），靠 currentColor 跟随主题 */
+.reset-icon {
+  width: 36rpx;
+  height: 36rpx;
+  border: 3.5rpx solid currentColor;
+  border-radius: 10rpx;
+  box-sizing: border-box;
+}
+
+.play-btn {
+  width: 131rpx;
+  height: 131rpx;
+  border-radius: 50%;
+  background: #E9E3D9;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  box-shadow: 0 10rpx 30rpx rgba(0, 0, 0, 0.28);
+}
+
+/* 播放三角：纯填充 SVG，包围盒居中于图形框，配合 flex 居中＝按钮正中 */
+.icon-play {
+  width: 38rpx;
+  height: 42rpx;
+  background-repeat: no-repeat;
+  background-position: center;
+  background-size: 100% 100%;
+  background-image: url("data:image/svg+xml;base64,PHN2ZyB4bWxucz0naHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmcnIHZpZXdCb3g9JzAgMCA1MC4yOCA1NS4xOSc+PHBhdGggZD0nTTAuMDAgOS40MCBBNS41IDUuNSAwIDAgMSA4LjIwIDQuNjEgTDQ3LjQ4IDI2LjcxIEE1LjUgNS41IDAgMCAxIDQ3LjQ4IDM2LjI5IEw4LjIwIDU4LjM5IEE1LjUgNS41IDAgMCAxIDAuMDAgNTMuNjAgWicgdHJhbnNmb3JtPSd0cmFuc2xhdGUoLTAuMDAgLTMuOTApJyBmaWxsPScjMUUxRTFFJy8+PC9zdmc+");
+}
+
+.icon-pause {
+  display: flex;
+  gap: 14rpx;
+}
+
+/* 暂停条：高度与三角一致（42rpx），比例照旧；圆角为原值一半 */
+.pause-bar {
+  width: 14rpx;
+  height: 42rpx;
+  border-radius: 3.5rpx;
+  background: #1E1E1E;
+}
+
+/* ---------- 底部滑出菜单 ---------- */
+.sheet-mask {
+  position: fixed;
+  left: 0;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  background: rgba(0, 0, 0, 0.42);
+  z-index: 10;
+}
+
+.bottom-sheet {
+  position: fixed;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  z-index: 11;
+  background: rgba(32, 34, 40, 0.97);
+  border-radius: 36rpx 36rpx 0 0;
+  padding: 44rpx 48rpx 64rpx;
+  box-sizing: border-box;
+  transform: translateY(110%);
+  transition: transform 240ms ease;
+  min-height: 340rpx;
+}
+
+.sheet-show {
+  transform: translateY(0);
+}
+
+.sheet-title {
+  font-size: 30rpx;
+  color: rgba(238, 238, 243, 0.9);
+  text-align: center;
+  margin-bottom: 32rpx;
+  letter-spacing: 2rpx;
+}
+
+.sheet-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 26rpx 8rpx;
+  border-bottom: 1rpx solid rgba(255, 255, 255, 0.08);
+}
+
+.sheet-label {
+  font-size: 29rpx;
+  color: rgba(238, 238, 243, 0.86);
+}
+
+.sheet-value {
+  font-size: 28rpx;
+  color: rgba(238, 238, 243, 0.6);
+}
+
+.sheet-option {
+  padding: 28rpx 8rpx;
+  font-size: 29rpx;
+  color: rgba(238, 238, 243, 0.86);
+  border-bottom: 1rpx solid rgba(255, 255, 255, 0.08);
+}
+
+.option-active {
+  color: #A9C6B4;
+}
+
+.sheet-done {
+  margin-top: 36rpx;
+  height: 88rpx;
+  line-height: 88rpx;
+  text-align: center;
+  border-radius: 44rpx;
+  background: rgba(248, 248, 250, 0.94);
+  color: #1A1B20;
+  font-size: 30rpx;
+}
+
+/* ---------- 浅色主题 ---------- */
+.timer-screen.theme-light {
+  background: linear-gradient(165deg, #F6F3ED 0%, #ECE8E0 48%, #DEE4E0 100%);
+  color: #333338;
+}
+
+.theme-light .mode-tabs {
+  background: rgba(255, 255, 255, 0.62);
+  box-shadow: 0 4rpx 18rpx rgba(70, 70, 80, 0.12);
+}
+
+.theme-light .mode-tab {
+  color: #6E6E74;
+}
+
+.theme-light .mode-active {
+  color: #333338;
+}
+
+.theme-light .mode-thumb {
+  background: #FFFFFF;
+  box-shadow: 0 2rpx 10rpx rgba(0, 0, 0, 0.10);
+}
+
+.theme-light .back-btn {
+  color: #5A5A62;
+}
+
+.theme-light .menu-btn {
+  color: #5A5A62;
+}
+
+.theme-light .time-text {
+  color: #2A2A2E;
+}
+
+.theme-light .phase-hint {
+  color: #6E6E74;
+}
+
+.theme-light .round-btn {
+  background: rgba(255, 255, 255, 0.62);
+  border-color: rgba(0, 0, 0, 0.13);
+  color: #33333A;
+}
+
+.theme-light .round-active {
+  background: rgba(42, 42, 46, 0.12);
+  border-color: rgba(42, 42, 46, 0.4);
+}
+
+/* 浅色主题：大圆反相为深色，三角/暂停条改用奶油色，保持同样的对比关系 */
+.theme-light .play-btn {
+  background: #2A2A2E;
+  box-shadow: 0 10rpx 30rpx rgba(70, 70, 80, 0.26);
+}
+
+.theme-light .icon-play {
+  background-image: url("data:image/svg+xml;base64,PHN2ZyB4bWxucz0naHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmcnIHZpZXdCb3g9JzAgMCA1MC4yOCA1NS4xOSc+PHBhdGggZD0nTTAuMDAgOS40MCBBNS41IDUuNSAwIDAgMSA4LjIwIDQuNjEgTDQ3LjQ4IDI2LjcxIEE1LjUgNS41IDAgMCAxIDQ3LjQ4IDM2LjI5IEw4LjIwIDU4LjM5IEE1LjUgNS41IDAgMCAxIDAuMDAgNTMuNjAgWicgdHJhbnNmb3JtPSd0cmFuc2xhdGUoLTAuMDAgLTMuOTApJyBmaWxsPScjRURFNkQ4Jy8+PC9zdmc+");
+}
+
+.theme-light .note-icon {
+  background-image: url("data:image/svg+xml;base64,PHN2ZyB4bWxucz0naHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmcnIHZpZXdCb3g9JzAgMCA1MiA1MicgZmlsbD0nbm9uZScgc3Ryb2tlPScjMzMzMzNBJyBzdHJva2Utd2lkdGg9JzQuNicgc3Ryb2tlLWxpbmVjYXA9J3JvdW5kJyBzdHJva2UtbGluZWpvaW49J3JvdW5kJz48cmVjdCB4PScxNycgeT0nNScgd2lkdGg9JzMyJyBoZWlnaHQ9JzEyJyByeD0nMycvPjxwYXRoIGQ9J00xNy41IDcuNVYzOCcvPjxwYXRoIGQ9J000OSA3LjVWMzAnLz48Y2lyY2xlIGN4PScxMC42JyBjeT0nNDEuNicgcj0nOCcvPjxjaXJjbGUgY3g9JzQxJyBjeT0nMzkuNScgcj0nOCcvPjwvc3ZnPg==");
+}
+
+.theme-light .pause-bar {
+  background: #EDE6D8;
+}
+
+.theme-light .bottom-sheet {
+  background: rgba(248, 246, 241, 0.98);
+}
+
+.theme-light .sheet-title,
+.theme-light .sheet-label,
+.theme-light .sheet-option {
+  color: #333338;
+}
+
+.theme-light .sheet-value {
+  color: #6E6E74;
+}
+
+.theme-light .sheet-row,
+.theme-light .sheet-option {
+  border-color: rgba(0, 0, 0, 0.08);
+}
+
+.theme-light .option-active {
+  color: #5F9C7A;
+}
+
+.theme-light .sheet-done {
+  background: #2A2A2E;
+  color: #F6F3ED;
+}
+
+/* ---------- 沉浸模式：只留中间的圆环，轻触任意处退出 ---------- */
+/* 返回、导航、按钮栏一起淡出；圆环与中间的计时不动，避免画面重排跳动 */
+.immersive .back-btn,
+.immersive .timer-header,
+.immersive .controls {
+  opacity: 0;
+  pointer-events: none;
+}
+
+/* 铺满全屏的透明层：接住"轻触任意处退出"，上面已无可交互元素 */
+.immersive-layer {
+  position: fixed;
+  left: 0;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  z-index: 30;
+  background: transparent;
+}

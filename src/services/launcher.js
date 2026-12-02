@@ -9,6 +9,7 @@
  */
 
 const kinds = require('../registry/item-kinds.js');
+const systemFeatures = require('../registry/system-features.js');
 
 /**
  * launch(item, page)
@@ -17,7 +18,7 @@ const kinds = require('../registry/item-kinds.js');
  */
 function launch(item, page) {
   if (!item) return { action: 'invalid' };
-  const kind = item.kind || (item.id === 'settings' ? 'system' : (item.type === 'folder' ? 'folder' : 'miniapp'));
+  const kind = item.kind || (systemFeatures.isSystem(item.id) ? 'system' : (item.type === 'folder' ? 'folder' : 'miniapp'));
 
   if (kind === 'folder') return { action: 'folder' };
   if (kind === 'system') return { action: 'system' };

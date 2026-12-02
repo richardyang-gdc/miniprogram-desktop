@@ -118,6 +118,23 @@ const HANDLERS = {
     // 组件可无 launch：由 launcher 友好提示，不白屏
     validate: function () { return { ok: true }; },
     fields: []
+  },
+
+  // 定时器：已升级为系统功能图标，由 registry/system-features.js 管理。
+  // 此处保留 kind 声明仅为兼容旧数据中残留的 timer 图标（归一化时会被清掉重建）；
+  // 不再 creatable、不再提供 launch（行为统一走系统功能注册表）。
+  timer: {
+    id: 'timer',
+    label: '极简定时',
+    canDelete: false,
+    defaults: function () {
+      return {
+        type: 'app', name: '极简定时', icon: '/assets/icons/clock.jpg',
+        glyph: '钟', from: '#C2C6C9', to: '#949A9F', system: true
+      };
+    },
+    validate: function () { return { ok: true }; },
+    fields: []
   }
 };
 

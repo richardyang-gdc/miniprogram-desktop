@@ -62,7 +62,7 @@
             bindtouchend="onLinkTouchEnd"
             bindtouchcancel="onLinkTouchEnd"
           >
-            <view wx:if="{{editing && item.id !== 'settings'}}" class="minus" catchtouchstart="noop" catchtouchend="removeItem" catchtap="noop" data-id="{{item.id}}">−</view>
+            <view wx:if="{{editing && !item.system}}" class="minus" catchtouchstart="noop" catchtouchend="removeItem" catchtap="noop" data-id="{{item.id}}">−</view>
             <view
               class="app-icon {{item.type === 'folder' ? 'folder-icon' : ''}}"
               style="background:{{item.icon ? 'transparent' : (item.type === 'folder' ? 'rgba(255,255,255,0.62)' : 'linear-gradient(145deg, ' + item.from + ', ' + item.to + ')')}}"
@@ -100,7 +100,7 @@
             bindtouchend="onItemTouchEnd"
             bindtouchcancel="onItemTouchEnd"
           >
-            <view wx:if="{{editing && item.id !== 'settings'}}" class="minus" catchtouchstart="noop" catchtouchend="removeItem" catchtap="noop" data-id="{{item.id}}">−</view>
+            <view wx:if="{{editing && !item.system}}" class="minus" catchtouchstart="noop" catchtouchend="removeItem" catchtap="noop" data-id="{{item.id}}">−</view>
             <view
               class="app-icon {{item.type === 'folder' ? 'folder-icon' : ''}}"
               style="background:{{item.icon ? 'transparent' : (item.type === 'folder' ? 'rgba(255,255,255,0.62)' : 'linear-gradient(145deg, ' + item.from + ', ' + item.to + ')')}}"
@@ -163,7 +163,7 @@
         bindtouchend="onSearchItemTouchEnd"
         bindtouchcancel="onSearchItemTouchEnd"
       >
-        <view wx:if="{{editing && item.id !== 'settings'}}" class="minus" catchtouchstart="noop" catchtouchend="removeItem" catchtap="noop" data-id="{{item.id}}">−</view>
+        <view wx:if="{{editing && !item.system}}" class="minus" catchtouchstart="noop" catchtouchend="removeItem" catchtap="noop" data-id="{{item.id}}">−</view>
         <view
           class="app-icon {{item.type === 'folder' ? 'folder-icon' : ''}}"
           style="background:{{item.icon ? 'transparent' : (item.type === 'folder' ? 'rgba(255,255,255,0.62)' : 'linear-gradient(145deg, ' + item.from + ', ' + item.to + ')')}}"
@@ -251,7 +251,7 @@
       bindtouchend="onLinkTouchEnd"
       bindtouchcancel="onLinkTouchEnd"
     >
-      <view wx:if="{{editing && item.id !== 'settings'}}" class="minus dock-minus" catchtouchstart="noop" catchtouchend="removeItem" catchtap="noop" data-id="{{item.id}}">−</view>
+      <view wx:if="{{editing && !item.system}}" class="minus dock-minus" catchtouchstart="noop" catchtouchend="removeItem" catchtap="noop" data-id="{{item.id}}">−</view>
       <view
         class="dock-icon {{item.type === 'folder' ? 'folder-icon' : ''}}"
         style="background:{{item.icon ? 'transparent' : (item.type === 'folder' ? 'rgba(255,255,255,0.62)' : 'linear-gradient(145deg, ' + item.from + ', ' + item.to + ')')}}"
@@ -288,7 +288,7 @@
       bindtouchend="onDockTouchEnd"
       bindtouchcancel="onDockTouchEnd"
     >
-      <view wx:if="{{editing && item.id !== 'settings'}}" class="minus dock-minus" catchtouchstart="noop" catchtouchend="removeItem" catchtap="noop" data-id="{{item.id}}">−</view>
+      <view wx:if="{{editing && !item.system}}" class="minus dock-minus" catchtouchstart="noop" catchtouchend="removeItem" catchtap="noop" data-id="{{item.id}}">−</view>
       <view
         class="dock-icon {{item.type === 'folder' ? 'folder-icon' : ''}}"
         style="background:{{item.icon ? 'transparent' : (item.type === 'folder' ? 'rgba(255,255,255,0.62)' : 'linear-gradient(145deg, ' + item.from + ', ' + item.to + ')')}}"
@@ -351,7 +351,7 @@
               bindtouchend="onLinkTouchEnd"
               bindtouchcancel="onLinkTouchEnd"
             >
-              <view wx:if="{{folderEditing && child.id !== 'settings'}}" class="minus" catchtouchstart="noop" catchtouchend="removeFolderItem" catchtap="noop" data-id="{{child.id}}">−</view>
+              <view wx:if="{{folderEditing && !child.system}}" class="minus" catchtouchstart="noop" catchtouchend="removeFolderItem" catchtap="noop" data-id="{{child.id}}">−</view>
               <view class="app-icon" style="background:{{child.icon ? 'transparent' : 'linear-gradient(145deg, ' + child.from + ', ' + child.to + ')'}}">
                 <image wx:if="{{child.icon}}" class="app-icon-img" src="{{child.icon}}" mode="aspectFill" />
                 <text wx:else class="app-glyph">{{child.glyph}}</text>
@@ -370,7 +370,7 @@
               bindtouchend="onFolderItemTouchEnd"
               bindtouchcancel="onFolderItemTouchEnd"
             >
-              <view wx:if="{{folderEditing && child.id !== 'settings'}}" class="minus" catchtouchstart="noop" catchtouchend="removeFolderItem" catchtap="noop" data-id="{{child.id}}">−</view>
+              <view wx:if="{{folderEditing && !child.system}}" class="minus" catchtouchstart="noop" catchtouchend="removeFolderItem" catchtap="noop" data-id="{{child.id}}">−</view>
               <view class="app-icon" style="background:{{child.icon ? 'transparent' : 'linear-gradient(145deg, ' + child.from + ', ' + child.to + ')'}}">
                 <image wx:if="{{child.icon}}" class="app-icon-img" src="{{child.icon}}" mode="aspectFill" />
                 <text wx:else class="app-glyph">{{child.glyph}}</text>

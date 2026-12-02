@@ -12,6 +12,7 @@
  */
 
 const kinds = require('../registry/item-kinds.js');
+const systemFeatures = require('../registry/system-features.js');
 
 function isObject(v) {
   return !!v && typeof v === 'object' && !Array.isArray(v);
@@ -29,11 +30,11 @@ function extraKeys(kind) {
   return handler.fields.map(function (f) { return f && f.key ? f.key : null; }).filter(Boolean);
 }
 
-// 由旧扁平字段推断 kind：settings 是系统按钮，folder 显式标记，其余为小程序
+// 由旧扁平字段推断 kind：系统功能由注册表声明（settings/timer/...），folder 显式标记，其余为小程序
 function detectKind(item) {
   if (!isObject(item)) return 'miniapp';
   if (typeof item.kind === 'string' && kinds.has(item.kind)) return item.kind;
-  if (item.id === 'settings' || item.system === true) return 'system';
+  if (systemFeatures.isSystem(item.id) || item.system === true) return 'system';
   if (item.type === 'folder' || Array.isArray(item.children)) return 'folder';
   return 'miniapp';
 }
@@ -63,7 +64,8 @@ function fromLegacy(item) {
       ? result.children.map(fromLegacy) : [];
   }
   if (kind === 'system') {
-    data.action = result.action || 'theme';
+    // 系统功能的行为由注册表 launch 决定；data.action 仅作旧字段兼容保留
+    data.action = result.action || '';
   }
   result.kind = kind;
   result.style = style;
@@ -98,7 +100,7 @@ function sync(item) {
   if (kind === 'folder' && !Array.isArray(data.children) && Array.isArray(item.children)) {
     data.children = item.children;
   }
-  if (kind === 'system' && !data.action) data.action = 'theme';
+  if (kind === 'system' && !data.action) data.action = '';
   item.style = style;
   item.data = data;
 

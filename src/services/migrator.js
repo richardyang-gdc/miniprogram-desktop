@@ -7,6 +7,7 @@
  */
 
 const { APPS, HOME_PAGE_SIZE } = require('../utils/apps.js');
+const systemFeatures = require('../registry/system-features.js');
 
 const REAL_APPS = {
   qqmusic: {
@@ -109,66 +110,9 @@ function detachItem(pages, id) {
   return { pages: pages, removed: removed };
 }
 
-// 设置是系统图标，全局只能有一个（规则原样保留）
+// 系统功能图标归一化：与 apps.js 共用同一份注册表驱动实现，避免两处漂移。
 function normalizeSettings(pages, dockItems) {
-  const pagesArr = pages || [[]];
-  const dock = dockItems || [];
-  const SETTINGS = 'settings';
-
-  const desktopSettings = [];
-  for (let p = 0; p < pagesArr.length; p++) {
-    const page = pagesArr[p] || [];
-    for (let i = page.length - 1; i >= 0; i--) {
-      const item = page[i];
-      if (!item) continue;
-      if (item.id === SETTINGS) {
-        desktopSettings.push(item);
-        page.splice(i, 1);
-      } else if (item.type === 'folder' && Array.isArray(item.children)) {
-        for (let j = item.children.length - 1; j >= 0; j--) {
-          if (item.children[j] && item.children[j].id === SETTINGS) {
-            desktopSettings.push(item.children[j]);
-            item.children.splice(j, 1);
-          }
-        }
-        if (!item.children.length) page.splice(i, 1);
-      }
-    }
-  }
-
-  const dockSettingsIdx = [];
-  dock.forEach(function (it, i) {
-    if (it && it.id === SETTINGS) dockSettingsIdx.push(i);
-  });
-  let settingsItem = null;
-  if (dockSettingsIdx.length) {
-    settingsItem = dock[dockSettingsIdx[0]];
-    for (let i = dockSettingsIdx.length - 1; i >= 1; i--) dock.splice(dockSettingsIdx[i], 1);
-  } else if (desktopSettings.length) {
-    settingsItem = desktopSettings[0];
-    if (!pagesArr[0]) pagesArr[0] = [];
-    pagesArr[0].push(settingsItem);
-  } else {
-    const base = APPS.find(function (a) { return a.id === SETTINGS; });
-    settingsItem = Object.assign({ type: 'app' }, base || { id: SETTINGS, name: '设置' });
-    dock.push(settingsItem);
-  }
-
-  if (settingsItem) {
-    settingsItem.name = '设置';
-    settingsItem.icon = '/assets/icons/settings.png';
-    settingsItem.glyph = '⚙';
-    settingsItem.system = true;
-    if (!settingsItem.type) settingsItem.type = 'app';
-  }
-
-  for (let p = pagesArr.length - 1; p >= 0; p--) {
-    if (!(pagesArr[p] || []).length && pagesArr.length > 1) pagesArr.splice(p, 1);
-  }
-  if (!pagesArr.length) pagesArr.push([]);
-  if (dock.length > 4) dock.splice(4);
-
-  return { pages: pagesArr, dock: dock };
+  return systemFeatures.normalizeSystemFeatures(pages, dockItems);
 }
 
 /**

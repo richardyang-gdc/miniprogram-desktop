@@ -23,6 +23,7 @@ const launcher = require('../../services/launcher.js');
 const names = require('../../services/names.js');
 const appItem = require('../../model/app-item.js');
 const itemKinds = require('../../registry/item-kinds.js');
+const systemFeatures = require('../../registry/system-features.js');
 // @deprecated 阶段三 3.2.2：几何判定抽离到 geometry.js，下方五个方法为薄封装（签名见基线快照.md）
 const geometry = require('../../services/geometry.js');
 // @deprecated 阶段三 3.2.3：拖拽编排抽离到 drag.js，下方 touch 入口均为薄封装
@@ -747,8 +748,8 @@ Page({
 
   removeItem(e) {
     const id = e.currentTarget.dataset.id;
-    // 设置是系统按钮：不可删除（编辑态也不显示减号）
-    if (id === 'settings') return;
+    // 系统功能图标一律不可删除（编辑态也不显示减号）
+    if (systemFeatures.isSystem(id)) return;
     const dockIdx = indexOfId(this.data.dockApps || [], id);
     const found = findInPages(this.data.pages, id);
     if (dockIdx < 0 && !found) return;
@@ -768,11 +769,11 @@ Page({
       const loc = findInPages(pages, id);
       if (!loc) return;
       const removed = pages[loc.page].splice(loc.index, 1)[0];
-      // 设置是系统按钮：删除文件夹时把它移回桌面原位置，不跟着一起删掉
+      // 系统功能图标：删除文件夹时把它移回桌面原位置，不跟着一起删掉
       if (removed && removed.type === 'folder') {
-        const sysChildren = (removed.children || []).filter(function (c) { return c.id === 'settings'; });
+        const sysChildren = (removed.children || []).filter(function (c) { return systemFeatures.isSystem(c && c.id); });
         if (sysChildren.length) {
-          removed.children = (removed.children || []).filter(function (c) { return c.id !== 'settings'; });
+          removed.children = (removed.children || []).filter(function (c) { return !systemFeatures.isSystem(c && c.id); });
           sysChildren.forEach(function (s, i) { pages[loc.page].splice(loc.index + i, 0, s); });
         }
       }
@@ -963,11 +964,11 @@ Page({
     if (!item) return;
     const kind = appItem.detectKind(item);
 
-    // system 类的设置按钮：任何状态点击都经 Feature 注册表触发主题面板，
-    // 不跳转、不弹普通编辑面板（页面不再硬编码打开动作）
+    // 系统功能图标：点击行为由 system-features 注册表的 launch 接口决定，
+    // 与具体功能解耦（设置/定时/未来子应用各自实现），不进编辑态
     if (kind === 'system') {
-      const action = features.getAction('theme', 'openTheme');
-      if (action && typeof action.run === 'function') action.run(this);
+      const feature = systemFeatures.get(item.id);
+      if (feature && typeof feature.launch === 'function') feature.launch(this, item);
       return;
     }
 
@@ -1523,10 +1524,10 @@ Page({
     const index = this._folderChildIndex(id);
     const item = this.data.folder && this.data.folder.children[index];
     if (!item) return;
-    // system 类按钮经 Feature 注册表触发主题面板（与桌面统一）
+    // 系统功能图标：与桌面一致，点击行为由注册表 launch 决定
     if (appItem.detectKind(item) === 'system') {
-      const action = features.getAction('theme', 'openTheme');
-      if (action && typeof action.run === 'function') action.run(this);
+      const feature = systemFeatures.get(item.id);
+      if (feature && typeof feature.launch === 'function') feature.launch(this, item);
       return;
     }
     if (this.data.folderEditing) {
@@ -1570,7 +1571,7 @@ Page({
   },
 
   _removeFolderChild(id) {
-    if (id === 'settings') return; // 系统按钮不可删除
+    if (systemFeatures.isSystem(id)) return; // 系统功能图标不可删除
     const child = this.data.folder && this.data.folder.children[this._folderChildIndex(id)];
     this.confirmDelete(child && child.name, () => {
       const f = this.data.folder;

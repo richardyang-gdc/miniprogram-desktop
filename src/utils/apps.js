@@ -11,6 +11,8 @@
  * 仅保留供回退兼容与纯计算函数引用，页面不再直接调用。
  */
 
+const systemFeatures = require('../registry/system-features.js');
+
 const APPS = [
   { id: 'qqmusic', name: 'QQ音乐', link: '#小程序://QQ音乐/yAL3uh9Z4NUxI2d', icon: '/assets/icons/qqmusic.png', glyph: 'Q', from: '#5CC99A', to: '#2E9E6B', demo: false },
   { id: 'read',     name: '微信读书', appid: 'wx0000000000000001', glyph: '读', from: '#A9C6B4', to: '#779F85', demo: true },
@@ -257,74 +259,11 @@ function normalizeSystemApps(pages) {
   return pages;
 }
 
-// 设置是系统图标：全局只能有一个。
-// 修复历史数据里桌面残留多个设置图标：Dock 已有设置时，桌面（含文件夹）全部清掉；
-// Dock 没有时，桌面最多保留一个并移回 Dock（尊重用户把它拖到桌面的操作）。
+// 系统功能图标归一化：委托 system-features 注册表统一处理。
+// 保留函数名兼容既有调用（migrator / 页面导入）；行为由注册表声明驱动，
+// 新增系统功能无需再改这里。
 function normalizeSettings(pages, dockItems) {
-  const pagesArr = pages || [[]];
-  const dock = dockItems || [];
-  const SETTINGS = 'settings';
-
-  // 摘掉桌面及文件夹里的全部设置图标
-  const desktopSettings = [];
-  for (let p = 0; p < pagesArr.length; p++) {
-    const page = pagesArr[p] || [];
-    for (let i = page.length - 1; i >= 0; i--) {
-      const item = page[i];
-      if (!item) continue;
-      if (item.id === SETTINGS) {
-        desktopSettings.push(item);
-        page.splice(i, 1);
-      } else if (item.type === 'folder' && Array.isArray(item.children)) {
-        for (let j = item.children.length - 1; j >= 0; j--) {
-          if (item.children[j] && item.children[j].id === SETTINGS) {
-            desktopSettings.push(item.children[j]);
-            item.children.splice(j, 1);
-          }
-        }
-        if (!item.children.length) page.splice(i, 1);
-      }
-    }
-  }
-
-  // Dock 里的设置图标保留第一个，多余的全部清掉
-  const dockSettingsIdx = [];
-  dock.forEach(function (it, i) {
-    if (it && it.id === SETTINGS) dockSettingsIdx.push(i);
-  });
-  let settingsItem = null;
-  if (dockSettingsIdx.length) {
-    settingsItem = dock[dockSettingsIdx[0]];
-    for (let i = dockSettingsIdx.length - 1; i >= 1; i--) dock.splice(dockSettingsIdx[i], 1);
-  } else if (desktopSettings.length) {
-    // Dock 里没有：用户主动把设置移到了桌面，保留桌面第一个，不强行拉回 Dock
-    settingsItem = desktopSettings[0];
-    if (!pagesArr[0]) pagesArr[0] = [];
-    pagesArr[0].push(settingsItem);
-  } else {
-    // 全局都没有：系统按钮不能消失，补一个回 Dock
-    const base = APPS.find(function (a) { return a.id === SETTINGS; });
-    settingsItem = Object.assign({ type: 'app' }, base || { id: SETTINGS, name: '设置' });
-    dock.push(settingsItem);
-  }
-
-  // 统一字段，四个位置显示一致
-  if (settingsItem) {
-    settingsItem.name = '设置';
-    settingsItem.icon = '/assets/icons/settings.png';
-    settingsItem.glyph = '⚙';
-    settingsItem.system = true;
-    if (!settingsItem.type) settingsItem.type = 'app';
-  }
-
-  // 清理空页（至少保留一页）
-  for (let p = pagesArr.length - 1; p >= 0; p--) {
-    if (!(pagesArr[p] || []).length && pagesArr.length > 1) pagesArr.splice(p, 1);
-  }
-  if (!pagesArr.length) pagesArr.push([]);
-  if (dock.length > 4) dock.splice(4);
-
-  return { pages: pagesArr, dock: dock };
+  return systemFeatures.normalizeSystemFeatures(pages, dockItems);
 }
 
 // 多桌面布局：pages 为二维数组，兼容旧的扁平布局

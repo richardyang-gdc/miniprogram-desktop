@@ -1,0 +1,103 @@
+<!-- 定时器页面：跟随桌面主题，极简圆环计时 -->
+<view class="timer-screen {{theme === 'light' ? 'theme-light' : ''}} {{immersive ? 'immersive' : ''}}">
+  <!-- 返回：与微信胶囊同高，位于左上角 -->
+  <view
+    class="back-btn"
+    style="top:{{backTop}}px;left:{{backLeft}}px;width:{{backSize}}px;height:{{backSize}}px;line-height:{{backSize}}px;"
+    catchtap="onBack"
+    aria-label="返回"
+  >‹</view>
+
+  <!-- 顶部：模式切换 + 右上角设置（整体下移到返回按钮下方） -->
+  <view class="timer-header" style="padding-top:{{headerTop}}px;">
+    <view class="mode-tabs">
+      <!-- 选中块：跟着切换滑动，不硬跳 -->
+      <view class="mode-thumb" style="transform: translateX({{modeIndex * 100}}%);"></view>
+      <view
+        wx:for="{{modes}}"
+        wx:key="id"
+        class="mode-tab {{mode === item.id ? 'mode-active' : ''}}"
+        data-mode="{{item.id}}"
+        data-index="{{index}}"
+        catchtap="onModeTap"
+      >{{item.label}}</view>
+    </view>
+    <view class="menu-btn" style="top:{{headerTop}}px;" catchtap="onToggleSettings" aria-label="设置">
+      <view class="menu-line"></view>
+      <view class="menu-line"></view>
+      <view class="menu-line"></view>
+    </view>
+  </view>
+
+  <!-- 圆环 + 圆点 + 时间/选时：放在铺满整屏的居中层里，圆环因此落在屏幕正中 -->
+  <view class="dial-layer">
+  <view class="dial-wrap">
+    <canvas type="2d" id="dial" class="dial-canvas"></canvas>
+
+    <!-- 中间：大字时间（倒计时时长统一在右上角设置里选） -->
+    <view class="time-wrap">
+      <view class="time-text {{timeText.length > 5 ? 'time-sm' : ''}}">{{timeText}}</view>
+      <view wx:if="{{mode === 'pomodoro' && resting}}" class="phase-hint">短休息</view>
+    </view>
+  </view>
+  </view>
+
+  <!-- 底部：环境音 / 播放暂停 / 重置（贴底，离屏幕底部两个导航条高度） -->
+  <view class="controls" style="margin-bottom:{{bottomGap}}px;">
+    <view class="round-btn sound-btn {{ambient !== 'silent' ? 'round-active' : ''}}" catchtap="onToggleSound" aria-label="环境音">
+      <view class="note-icon"></view>
+    </view>
+    <view class="play-btn" catchtap="onTogglePlay" aria-label="开始或暂停">
+      <view wx:if="{{running}}" class="icon-pause">
+        <view class="pause-bar"></view>
+        <view class="pause-bar"></view>
+      </view>
+      <view wx:else class="icon-play"></view>
+    </view>
+    <view class="round-btn" catchtap="onReset" aria-label="重置">
+      <view class="reset-icon"></view>
+    </view>
+  </view>
+
+  <!-- 底部滑出菜单：设置（番茄时长 / 短休息时长 / 倒计时时长） -->
+  <view wx:if="{{settingsOpen}}" class="sheet-mask" catchtap="onCloseSheets"></view>
+  <view class="bottom-sheet {{settingsOpen ? 'sheet-show' : ''}}" catchtap="noop">
+    <view class="sheet-title">定时器设置</view>
+    <view class="sheet-row">
+      <view class="sheet-label">番茄时长</view>
+      <picker mode="selector" range="{{minuteOptions}}" value="{{pomodoroIndex}}" bindchange="onPomodoroChange">
+        <view class="sheet-value">{{pomodoroMin}} 分钟</view>
+      </picker>
+    </view>
+    <view class="sheet-row">
+      <view class="sheet-label">短休息时长</view>
+      <picker mode="selector" range="{{minuteOptions}}" value="{{restIndex}}" bindchange="onRestChange">
+        <view class="sheet-value">{{restMin}} 分钟</view>
+      </picker>
+    </view>
+    <view class="sheet-row">
+      <view class="sheet-label">倒计时</view>
+      <picker mode="selector" range="{{countdownOptions}}" value="{{countdownIndex}}" bindchange="onCountdownChange">
+        <view class="sheet-value">{{countdownMin}} 分钟</view>
+      </picker>
+    </view>
+    <view class="sheet-done" catchtap="onCloseSheets">完成</view>
+  </view>
+
+  <!-- 底部滑出菜单：环境音（静音 / 滴答 / 自定义） -->
+  <view wx:if="{{soundOpen}}" class="sheet-mask" catchtap="onCloseSheets"></view>
+  <view class="bottom-sheet {{soundOpen ? 'sheet-show' : ''}}" catchtap="noop">
+    <view class="sheet-title">环境音</view>
+    <view
+      wx:for="{{ambientOptions}}"
+      wx:key="id"
+      class="sheet-option {{ambient === item.id ? 'option-active' : ''}}"
+      data-id="{{item.id}}"
+      catchtap="onAmbientTap"
+    >{{item.label}}</view>
+    <view class="sheet-done" catchtap="onCloseSheets">完成</view>
+  </view>
+
+  <!-- 沉浸模式：播放 3 秒后自动进入，铺满全屏只留中间圆环，轻触任意处退出 -->
+  <view wx:if="{{immersive}}" class="immersive-layer" catchtap="onExitImmersive"></view>
+</view>

@@ -50,6 +50,7 @@ function resetStore() {
 
 const storage = require('../src/services/storage.js');
 const migrator = require('../src/services/migrator.js');
+const systemFeatures = require('../src/registry/system-features.js');
 
 console.log('state.test.js');
 
@@ -82,8 +83,17 @@ test('saveState → loadState 往返无损（pages/dock/recent/settings/features
   const saved = storage.saveState(state);
   assert.strictEqual(saved.version, 3);
   const loaded = storage.loadState();
-  assert.deepStrictEqual(loaded.pages, state.pages);
-  assert.deepStrictEqual(loaded.dock, state.dock);
+  // 系统功能由注册表保证必然存在（timer 会补到桌面第一页），比对其余数据往返无损
+  const stripSystem = function (list) {
+    return JSON.parse(JSON.stringify(list)).map(function (page) {
+      return (page || []).filter(function (it) { return !systemFeatures.isSystem(it && it.id); });
+    });
+  };
+  const dockNoSystem = function (list) {
+    return JSON.parse(JSON.stringify(list)).filter(function (it) { return !systemFeatures.isSystem(it && it.id); });
+  };
+  assert.deepStrictEqual(stripSystem(loaded.pages), stripSystem(state.pages));
+  assert.deepStrictEqual(dockNoSystem(loaded.dock), dockNoSystem(state.dock));
   assert.deepStrictEqual(loaded.recent, state.recent);
   assert.strictEqual(loaded.settings.theme, 'light');
   assert.deepStrictEqual(loaded.features, state.features);
@@ -226,7 +236,7 @@ test('存储优先级：权威 key 存在时以 home_state_v3 为准', function 
   global.wx.setStorageSync(storage.STATE_KEY, authoritative);
   global.wx.setStorageSync(storage.LEGACY_KEYS.theme, 'dark');
   const loaded = storage.loadState();
-  assert.strictEqual(loaded.pages[0][0].id, 'new');
+  assert.ok(loaded.pages[0].some(function (it) { return it.id === 'new'; }), '权威项应保留');
   assert.strictEqual(loaded.settings.theme, 'light', '主题应以权威 key 为准');
 });
 
@@ -313,12 +323,75 @@ test('阶段二：名称唯一覆盖桌面/文件夹递归/Dock，excludeId 排�
   assert.strictEqual(names.exists('不存在', null, pages, dock), false);
 });
 
-test('阶段二：类型注册表覆盖 5 kind，未知 kind 有兜底', function () {
-  ['miniapp', 'system', 'folder', 'article', 'widget'].forEach(function (k) {
+test('阶段二：类型注册表覆盖 6 kind，未知 kind 有兜底', function () {
+  ['miniapp', 'system', 'folder', 'article', 'widget', 'timer'].forEach(function (k) {
     assert.strictEqual(kinds.has(k), true, '未注册 kind: ' + k);
     assert.ok(kinds.get(k).label);
   });
   assert.strictEqual(kinds.get('unknown'), null);
+});
+
+test('系统功能架构：注册表统一 launch 接口，timer 不进新增、不可删除、清掉重建到桌面第一页', function () {
+  // 两条系统功能均已声明，行为接口统一为 launch(page,item)
+  assert.deepStrictEqual(systemFeatures.ids(), ['settings', 'timer']);
+  systemFeatures.all().forEach(function (f) {
+    assert.strictEqual(typeof f.launch, 'function', f.id + ' 必须提供 launch 抽象接口');
+    assert.strictEqual(f.restore, f.id === 'timer' ? 'rebuild' : 'keep');
+  });
+  assert.strictEqual(systemFeatures.get('timer').name, '极简定时', 'timer 名称应为极简定时');
+  assert.strictEqual(systemFeatures.get('timer').icon, '/assets/icons/clock.jpg');
+  assert.strictEqual(systemFeatures.isSystem('timer'), true);
+  assert.strictEqual(systemFeatures.isSystem('unknown'), false);
+  // item-kinds 的 timer 仅作旧数据兼容：不再 creatable、不再 launch
+  const handler = kinds.get('timer');
+  assert.strictEqual(handler.creatable, undefined, 'timer 不得出现在新增面板');
+  assert.strictEqual(handler.launch, undefined, 'timer 行为应只在注册表');
+  assert.strictEqual(handler.canDelete, false, 'timer 不可删除');
+  // 注册表 launch：settings 调 page.openThemePanel；timer 走 wx.navigateTo
+  let called = 0;
+  systemFeatures.get('settings').launch({ openThemePanel: function () { called++; } }, null);
+  assert.strictEqual(called, 1, 'settings launch 应调页面主题面板');
+  let navigated = null;
+  const oldNavigate = global.wx.navigateTo;
+  global.wx.navigateTo = function (o) { navigated = o; };
+  try {
+    systemFeatures.get('timer').launch(null, null);
+    assert.ok(navigated && navigated.url === '/pages/timer/index', '应跳定时器页面');
+  } finally {
+    global.wx.navigateTo = oldNavigate;
+  }
+  // 归一化：旧的 timer 图标（散在桌面第二页/文件夹/Dock）全部清掉，重建到桌面第一页
+  const pages = [[{ id: 'a', type: 'app' }], [{ id: 'timer', type: 'app', name: '旧定时器' }], [
+    { id: 'f', type: 'folder', children: [{ id: 'timer', type: 'app', name: '旧定时器2' }] }
+  ]];
+  const dock = [{ id: 'timer', type: 'app', name: '旧定时器3' }];
+  const out = systemFeatures.normalizeSystemFeatures(pages, dock);
+  let timerCount = 0;
+  let timerAt = null;
+  out.pages.forEach(function (page, pi) {
+    (page || []).forEach(function (it, ii) {
+      if (it && it.id === 'timer') { timerCount++; timerAt = { page: pi, index: ii }; }
+      if (it && it.type === 'folder') (it.children || []).forEach(function (c) { if (c && c.id === 'timer') timerCount++; });
+    });
+  });
+  out.dock.forEach(function (it) { if (it && it.id === 'timer') timerCount++; });
+  assert.strictEqual(timerCount, 1, '全局只应剩一个 timer');
+  assert.strictEqual(timerAt.page, 0, 'timer 应重建在桌面第一页');
+  assert.strictEqual(out.pages[0][timerAt.index].name, '极简定时', '重建后应为标准名称');
+  assert.strictEqual(out.pages[0][timerAt.index].kind, 'system');
+  // app.json 注册页面
+  const appJson = JSON.parse(require('fs').readFileSync('/Users/Richard/Projects/miniprogram-manager/src/app.json', 'utf8'));
+  assert.strictEqual(appJson.pages.indexOf('pages/timer/index') > -1, true, 'app.json 应注册 timer 页面');
+});
+
+test('系统功能架构：settings 的 keep 策略保留用户拖好的位置，不挪动', function () {
+  const pages = [[{ id: 'a', type: 'app' }, { id: 'settings', type: 'app', system: true }]];
+  const dock = [{ id: 'dockapp', type: 'app' }];
+  const out = systemFeatures.normalizeSystemFeatures(pages, dock);
+  const order = out.pages[0].map(function (it) { return it.id; });
+  assert.ok(order.indexOf('settings') > order.indexOf('a'), '设置应留在原来的 a 之后，不被挪动');
+  assert.strictEqual(out.dock.some(function (it) { return it.id === 'settings'; }), false, '不应被挪回 Dock');
+  assert.strictEqual(out.pages[0][order.indexOf('settings')].name, '设置', '字段应原地还原');
 });
 
 test('阶段四：article 注册 creatable/fields/launch 并校验必填字段', function () {
