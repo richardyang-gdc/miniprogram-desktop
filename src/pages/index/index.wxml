@@ -441,13 +441,13 @@
           <input
             class="setting-appid-input"
             value="{{setting.link}}"
-            placeholder="粘贴小程序链接（必填）"
+            placeholder="粘贴小程序链接"
             placeholder-class="setting-ph"
             bindinput="onSettingInput"
             data-field="link"
             confirm-type="done"
           />
-          <view class="setting-btn setting-paste" hover-class="setting-btn-hover" catchtap="pasteAppid">粘贴</view>
+          <view class="setting-btn setting-paste" hover-class="setting-btn-hover" data-field="link" catchtap="pasteAppid">粘贴</view>
         </view>
         <view class="setting-help" catchtap="toggleSettingSteps">如何复制小程序链接？</view>
         <view wx:if="{{settingStepsOpen}}" class="setting-steps">
@@ -461,15 +461,18 @@
       <block wx:for="{{settingFields}}" wx:key="key">
         <block wx:if="{{item.type === 'custom'}}">
           <view class="setting-label">{{item.label}}</view>
-          <input
-            class="setting-appid-input"
-            value="{{setting[item.key]}}"
-            placeholder="{{item.placeholder || item.label}}"
-            placeholder-class="setting-ph"
-            bindinput="onSettingInput"
-            data-field="{{item.key}}"
-            confirm-type="done"
-          />
+          <view class="setting-appid-row">
+            <input
+              class="setting-appid-input"
+              value="{{setting[item.key]}}"
+              placeholder="{{item.placeholder || item.label}}"
+              placeholder-class="setting-ph"
+              bindinput="onSettingInput"
+              data-field="{{item.key}}"
+              confirm-type="done"
+            />
+            <view class="setting-btn setting-paste" hover-class="setting-btn-hover" data-field="{{item.key}}" catchtap="pasteAppid">粘贴</view>
+          </view>
           <view wx:if="{{item.help}}" class="setting-help" data-key="{{item.key}}" catchtap="toggleSettingHelp">{{item.help}}</view>
           <view wx:if="{{item.help && settingHelpKey === item.key}}" class="setting-steps">
             <text wx:for="{{item.steps}}" wx:for-item="step" wx:key="*this" class="setting-step-line">{{step}}</text>

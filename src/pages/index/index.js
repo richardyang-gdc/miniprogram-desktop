@@ -1071,16 +1071,20 @@ Page({
     }
   },
 
-  pasteAppid() {
+  pasteAppid(e) {
     const that = this;
+    // 由 data-field 决定写入哪个字段：小程序 link、文章 url；缺省兼容旧的 link
+    const field = (e && e.currentTarget && e.currentTarget.dataset && e.currentTarget.dataset.field) || 'link';
     wx.getClipboardData({
       success(res) {
         const text = (res.data || '').trim();
         if (!text) {
           return;
         }
-        // 直接保存整段链接（短链格式多样，不做截断），跳转时原样传给 shortLink
-        that.setData({ 'setting.link': text });
+        // 直接保存整段链接（短链/文章链接格式多样，不做截断），跳转时原样使用
+        const patch = {};
+        patch['setting.' + field] = text;
+        that.setData(patch);
       },
       fail() {}
     });
@@ -1153,23 +1157,15 @@ Page({
     const appid = /^wx[0-9a-f]{16}$/i.test(link) ? link : '';
     const placeholder = appid && (appid === 'wx0000000000000001' || appid.indexOf('0000000000') > -1);
     const canLaunch = (isShortLink || (!!appid && !placeholder));
-    const defaultName = kind === 'miniapp' ? '新小程序' : '新文章';
-    const name = (s.name || '').trim() || defaultName;
+    const name = (s.name || '').trim();
     const pages = clonePages(this.data.pages);
 
-    if (kind === 'miniapp') {
-      // 链接必填：新增或修改小程序图标，为空不保存、面板保持打开，并给出轻提示
-      if (!link) {
-        wx.showToast({ title: '小程序链接不能为空', icon: 'none' });
-        return;
-      }
-    } else {
-      // 文章必填字段由 kind 的 validate 元数据统一校验
-      const valid = appItem.validate(Object.assign({}, s, extra, { kind: kind }));
-      if (!valid.ok) {
-        wx.showToast({ title: valid.error, icon: 'none' });
-        return;
-      }
+    // 必填字段统一由 kind 的 validate 元数据校验（名称 + 链接/文章链接），
+    // 小程序与文章提示方式一致：为空不保存、面板保持打开，给出轻提示
+    const valid = appItem.validate(Object.assign({}, s, extra, { kind: kind }));
+    if (!valid.ok) {
+      wx.showToast({ title: valid.error, icon: 'none' });
+      return;
     }
     // 名称是用户识别图标的唯一标识：桌面、文件夹、Dock 全部不允许重名
     if (this._nameExists(name, this.data.settingMode === 'new' ? null : s.id)) {

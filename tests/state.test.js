@@ -349,8 +349,27 @@ test('阶段四：文章字段带查找说明，小程序空链接提示必填',
     assert.strictEqual(Array.isArray(field.steps) && field.steps.length > 0, true);
   });
   assert.strictEqual(kinds.get('miniapp').validate({ name: 'x', link: '' }).error, '小程序链接不能为空');
+  assert.strictEqual(kinds.get('miniapp').validate({ name: '', link: 'x' }).error, '名称不能为空');
+  assert.strictEqual(kinds.get('article').validate({ name: '', url: 'x' }).error, '名称不能为空', '文章名称提示与小程序一致');
+  // 必填提示统一由 validate 给出（页面不再写死分支），保存时统一走 appItem.validate
   const pageSrc = require('fs').readFileSync('/Users/Richard/Projects/miniprogram-manager/src/pages/index/index.js', 'utf8');
-  assert.strictEqual(/title: '小程序链接不能为空'/.test(pageSrc), true, '保存时空链接应给轻提示');
+  assert.strictEqual(/appItem\.validate\(Object\.assign\(\{\}, s, extra, \{ kind: kind \}\)\)/.test(pageSrc), true, '保存时名称与链接统一走 validate');
+  assert.strictEqual(/showToast\(\{ title: valid\.error, icon: 'none' \}\)/.test(pageSrc), true, '校验失败应给出轻提示');
+});
+
+test('阶段四：文章链接带粘贴按钮、小程序占位去掉（必填），粘贴按字段写入', function () {
+  const wxml = require('fs').readFileSync('/Users/Richard/Projects/miniprogram-manager/src/pages/index/index.wxml', 'utf8');
+  const js = require('fs').readFileSync('/Users/Richard/Projects/miniprogram-manager/src/pages/index/index.js', 'utf8');
+  assert.strictEqual(/placeholder="粘贴小程序链接"/.test(wxml), true, '小程序链接占位不应再带（必填）');
+  assert.strictEqual(/粘贴小程序链接（必填）/.test(wxml), false);
+  // 两处粘贴按钮：小程序 link 与文章自定义字段（item.key）
+  assert.strictEqual(/data-field="link" catchtap="pasteAppid"/.test(wxml), true, '小程序粘贴按钮应带 data-field=link');
+  assert.strictEqual(/data-field="\{\{item\.key\}\}" catchtap="pasteAppid"/.test(wxml), true, '文章粘贴按钮应带 data-field=item.key');
+  // 文章链接 input 包进 setting-appid-row，与小程序同款布局
+  assert.strictEqual(/setting-appid-row">\s*<input[\s\S]*?data-field="\{\{item\.key\}\}"[\s\S]*?pasteAppid/.test(wxml), true, '文章链接应与粘贴按钮同排');
+  // pasteAppid 按 data-field 写入对应字段，不再写死 link
+  assert.strictEqual(/dataset\.field\) \|\| 'link'/.test(js), true, '粘贴应按字段写入');
+  assert.strictEqual(/patch\['setting\.' \+ field\] = text/.test(js), true);
 });
 
 test('阶段四：launcher 通过 handler.launch 直跳文章', function () {

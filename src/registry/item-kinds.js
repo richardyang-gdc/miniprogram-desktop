@@ -64,7 +64,7 @@ const HANDLERS = {
       return { type: 'app', name: '', icon: '', glyph: '文', from: '#A6BBD0', to: '#718FA8', url: '' };
     },
     validate: function (item) {
-      if (!(item.name || '').trim()) return { ok: false, error: '标题不能为空' };
+      if (!(item.name || '').trim()) return { ok: false, error: '名称不能为空' };
       if (!(item.url || '').trim()) return { ok: false, error: '文章链接不能为空' };
       return { ok: true };
     },
@@ -77,7 +77,7 @@ const HANDLERS = {
       steps: [
         '1 · 在微信里打开目标公众号文章。',
         '2 · 点右上角「···」，在菜单里找到「复制链接」并点击。',
-        '3 · 回到这里长按输入框粘贴，再点「完成」保存。'
+        '3 · 回到这里点「粘贴」，再点「完成」保存。'
       ]
     }],
     // 微信官方接口：基础库 3.4.8 起，可打开任意公众号文章
