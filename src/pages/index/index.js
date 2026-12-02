@@ -23,8 +23,9 @@ const launcher = require('../../services/launcher.js');
 const names = require('../../services/names.js');
 const appItem = require('../../model/app-item.js');
 const itemKinds = require('../../registry/item-kinds.js');
+// @deprecated 阶段三 3.2.1：手势识别抽离到 gesture.js，下方三处入口为薄封装
+const gesture = require('../../services/gesture.js');
 
-const MOVE_TOLERANCE = 8;
 const MAX_DOCK = 4;
 // 切桌面只认屏幕左右边缘的窄条；不再用相对位移判定，避免操作边缘图标就误切
 const EDGE_BAND = 20;
@@ -791,98 +792,16 @@ Page({
   },
 
   // ---------- 拖拽：进入编辑 / 跨桌面 / 合并文件夹 ----------
+  // 阶段三 3.2.1：手势识别与状态初始化抽到 gesture.js，此处仅薄封装
   onItemTouchStart(e) {
-    if (this.data.searchOpen) return;
-    // 新手势开始：清除上一次长按标记
-    this._itemDidLongPress = false;
-    const index = Number(e.currentTarget.dataset.index);
-    const id = e.currentTarget.dataset.id;
-    const touch = e.touches[0];
-    this._touchStart = {
-      source: 'grid',
-      index: index,
-      id: id,
-      page: this.data.currentPage,
-      x: touch.clientX,
-      y: touch.clientY,
-      time: Date.now(),
-      moved: false,
-      targetPage: this.data.currentPage,
-      switchX: touch.clientX,
-      lastSwitchAt: 0,
-      edgeArmed: false
-    };
-    this._dragTargetPage = this.data.currentPage;
-    this._lastDragPoint = { x: touch.clientX, y: touch.clientY };
-    // 让位排序基准：记录真实顺序，预览只在渲染层重排，不改真实数据
-    this._previewBase = (this.data.pages[this.data.currentPage] || []).slice();
-    this._previewPage = null;
-    this._previewSlot = -1;
-    this.measureRects();
-    // 1 秒长按进入编辑态（替代系统固定的 ~500ms longpress）
-    const that = this;
-    this._startLongPress(function () { that.onItemLongPress(); });
+    gesture.onItemTouchStart(this, e);
   },
 
+  // 阶段三 3.2.1：手势判定抽到 gesture.js；仅返回 'drag' 才继续下方拖拽编排
   onItemTouchMove(e) {
+    if (gesture.onItemTouchMove(this, e) !== 'drag') return;
     const start = this._touchStart;
-    if (!start) return;
     const touch = e.touches[0];
-    const dx = touch.clientX - start.x;
-    const dy = touch.clientY - start.y;
-
-    // 长按已进入编辑态时放宽判定：iPhone 里按住后轻微移动就应开始拖动，
-    // 原来的 160ms + 8px 门槛会让长按后的第一段移动被吞掉，导致合并/排序失效。
-    if (!start.moved) {
-      const distance = Math.sqrt(dx * dx + dy * dy);
-
-      // 水平滑动 = 翻桌面手势（编辑态下同样生效，除非本次已按住满 1 秒进入拖动）。
-      // 判定放在时间/距离门槛之前：快速轻滑也能立即响应；一旦判定为滑动，
-      // 整段手势都只做翻页，不再落入下方拖拽分支。
-      // 用「本次是否长按」区分滑动与拖动：编辑态下短按左右滑→翻桌面；
-      // 按住满 1 秒后再拖→排序；单纯点击无位移→照常弹设置。
-      if (!this._itemDidLongPress && !start.swiped) {
-        const horizontal = Math.abs(dx) >= 24 && Math.abs(dx) > Math.abs(dy) * 1.2;
-        if (horizontal) {
-          this._cancelLongPress();
-          start.swiped = true;
-          const count = this.data.pages.length;
-          const page = this.data.currentPage + (dx < 0 ? 1 : -1);
-          if (page >= 0 && page < count) {
-            this._itemSwipedAt = Date.now();
-            this._dragTargetPage = page;
-            start.targetPage = page;
-            this.setData({ currentPage: page }, () => { this.measureRects(); this._flashDots(); });
-          }
-          return;
-        }
-        // 向上滑动：不响应（不进编辑、不拖动、不翻页）。
-        // 仅在未长按时抑制；按满 1 秒进入拖拽后，向上移动图标仍照常可用。
-        if (dy <= -24 && Math.abs(dy) > Math.abs(dx) * 1.2) {
-          this._cancelLongPress();
-          start.swiped = true;
-          return;
-        }
-        // 向下滑动进入搜索仅限非编辑态：编辑态下垂直拖动是排序手势，不能冲突
-        if (!this.data.editing && dy >= 24 && dy > Math.abs(dx) * 1.2) {
-          this._cancelLongPress();
-          start.swiped = true;
-          start.swipeDown = true;
-          return;
-        }
-      }
-      // 已判定为翻页/下滑手势：整段保持手势语义，避免滑到一半变成拖动/编辑
-      if (start.swiped) return;
-
-      const minDistance = this._itemDidLongPress ? 3 : MOVE_TOLERANCE;
-      const minTime = this._itemDidLongPress ? 0 : 160;
-      if (distance < minDistance || Date.now() - start.time < minTime) return;
-
-      start.moved = true;
-      start.switchX = touch.clientX;
-      this._cancelLongPress();
-      if (wx.vibrateShort) wx.vibrateShort({ type: 'light' });
-    }
     // 保存最后一次有效落点：touchend/touchcancel 坐标异常时用它兜底
     this._lastDragPoint = { x: touch.clientX, y: touch.clientY };
 
@@ -1285,14 +1204,11 @@ Page({
       .exec();
   },
 
+  // 阶段三 3.2.1：touchend 手势收尾（落点提取/长按清理/下滑进搜索判定）抽到 gesture.js
   onItemTouchEnd(e) {
-    const start = this._touchStart;
-    this._touchStart = null;
-    const touch = e && e.changedTouches && e.changedTouches[0] ? e.changedTouches[0] : null;
-    // 某些机型在 touchcancel / 快速松手时 changedTouches 坐标为 0，用最后一次 touchmove 坐标兜底
-    const point = (touch && typeof touch.clientX === 'number' && (touch.clientX !== 0 || touch.clientY !== 0))
-      ? { x: touch.clientX, y: touch.clientY }
-      : (this._lastDragPoint || { x: 0, y: 0 });
+    const ctx = gesture.onItemTouchEnd(this, e);
+    const start = ctx.start;
+    const point = ctx.point;
     const pointTouch = { clientX: point.x, clientY: point.y };
     const overDock = this._pointInRect(pointTouch, this._dockRect) || this.data.dockDrop;
     const targetPage = typeof this._dragTargetPage === 'number'
@@ -1320,18 +1236,12 @@ Page({
     this._dockBase = null;
     this._dockPreview = null;
     this._dockSlot = -1;
-    this._cancelLongPress();
-    if (start && start.swiped) this._itemSwipedAt = Date.now();
     // 图标上向下滑动：与桌面空白处一致进入搜索
-    if (start && start.swipeDown && !this.data.searchOpen && !this.data.editing) {
-      const dy = point.y - start.y;
-      const dx = point.x - start.x;
-      if (dy > 60 && dy > Math.abs(dx) * 1.2 && Date.now() - start.time < 1200) {
-        if (wx.vibrateShort) wx.vibrateShort({ type: 'light' });
-        this.setData(reset);
-        this.openSearch();
-        return;
-      }
+    if (ctx.shouldSearch) {
+      if (wx.vibrateShort) wx.vibrateShort({ type: 'light' });
+      this.setData(reset);
+      this.openSearch();
+      return;
     }
     if (!start || !start.moved) {
       this.setData(reset);
@@ -2044,50 +1954,11 @@ Page({
     });
   },
 
+  // 阶段三 3.2.1：手势判定抽到 gesture.js；仅返回 'drag' 才继续下方拖拽编排
   onFolderItemTouchMove(e) {
+    if (gesture.onFolderItemTouchMove(this, e) !== 'drag') return;
     const s = this._folderDrag;
-    if (!s || !this.data.folder) return;
     const touch = e.touches[0];
-    this._folderLastPoint = { x: touch.clientX, y: touch.clientY };
-    const dx = touch.clientX - s.x;
-    const dy = touch.clientY - s.y;
-    if (!s.moved) {
-      const distance = Math.sqrt(dx * dx + dy * dy);
-
-      // 水平滑动 = 文件夹翻页手势（编辑态下同样生效，除非本次已按住满 1 秒进入拖动）。
-      // 与桌面一致：编辑态短按左右滑→翻文件夹页；按住满 1 秒后再拖→面板内排序/拖出面板；
-      // 单纯点击保留原有语义（编辑态不跳转）。整段手势一旦判为滑动就不再落入拖拽分支。
-      if (!this._folderItemDidLongPress && !s.swiped) {
-        const horizontal = Math.abs(dx) >= 24 && Math.abs(dx) > Math.abs(dy) * 1.2;
-        if (horizontal) {
-          this._cancelLongPress();
-          s.swiped = true;
-          const count = this.data.folderPages.length;
-          const page = this.data.folderCurrent + (dx < 0 ? 1 : -1);
-          if (page >= 0 && page < count) {
-            this._folderSwipedAt = Date.now();
-            this.setData({ folderCurrent: page }, () => { this.measureRects(); });
-          }
-          return;
-        }
-        // 向上滑动：不响应（不进编辑、不拖动、不翻页）。
-        // 仅在未长按时抑制；按满 1 秒进入拖拽后，向上移动图标仍照常可用。
-        if (dy <= -24 && Math.abs(dy) > Math.abs(dx) * 1.2) {
-          this._cancelLongPress();
-          s.swiped = true;
-          return;
-        }
-      }
-      if (s.swiped) return;
-
-      const minDistance = this._folderItemDidLongPress ? 3 : MOVE_TOLERANCE;
-      const minTime = this._folderItemDidLongPress ? 0 : 160;
-      if (distance < minDistance || Date.now() - s.time < minTime) return;
-
-      s.moved = true;
-      this._cancelLongPress();
-      if (wx.vibrateShort) wx.vibrateShort({ type: 'light' });
-    }
     const globalIdx = this._folderChildIndex(s.id);
     const child = globalIdx >= 0 ? this.data.folder.children[globalIdx] : null;
     if (!child) return;

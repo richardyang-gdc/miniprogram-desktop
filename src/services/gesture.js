@@ -1,0 +1,186 @@
+// 手势识别层（阶段三 3.2.1 抽离）
+// 约定：所有入口显式传 page，避免 this/behavior 陷阱（原生 Page 不支持 behavior）。
+// 只负责「手势识别 + 长按管理 + 翻页/搜索手势」；拖拽编排仍留在 index.js（3.2.3 抽到 drag.js）。
+// 行为与原 index.js 内联实现逐字等价，禁止顺手优化判定阈值。
+
+const MOVE_TOLERANCE = 8;
+
+// 纯函数：从 touchstart 起点 + 当前 touch 判定滑动方向。
+// horizontal(|dx|>=24 且 |dx|>|dy|*1.2) / up(dy<=-24) / down(dy>=24) / none
+// 判定顺序与重构前一致：horizontal → up → down。
+function detectSwipe(start, e) {
+  const touch = e && e.touches && e.touches[0];
+  if (!touch || !start) return 'none';
+  const dx = touch.clientX - start.x;
+  const dy = touch.clientY - start.y;
+  if (Math.abs(dx) >= 24 && Math.abs(dx) > Math.abs(dy) * 1.2) return 'horizontal';
+  if (dy <= -24 && Math.abs(dy) > Math.abs(dx) * 1.2) return 'up';
+  if (dy >= 24 && dy > Math.abs(dx) * 1.2) return 'down';
+  return 'none';
+}
+
+// 桌面图标 touchstart：建立状态 + 启动长按（含拖拽基准字段初始化，操作 page）。
+function onItemTouchStart(page, e) {
+  if (page.data.searchOpen) return;
+  // 新手势开始：清除上一次长按标记
+  page._itemDidLongPress = false;
+  const index = Number(e.currentTarget.dataset.index);
+  const id = e.currentTarget.dataset.id;
+  const touch = e.touches[0];
+  page._touchStart = {
+    source: 'grid',
+    index: index,
+    id: id,
+    page: page.data.currentPage,
+    x: touch.clientX,
+    y: touch.clientY,
+    time: Date.now(),
+    moved: false,
+    targetPage: page.data.currentPage,
+    switchX: touch.clientX,
+    lastSwitchAt: 0,
+    edgeArmed: false
+  };
+  page._dragTargetPage = page.data.currentPage;
+  page._lastDragPoint = { x: touch.clientX, y: touch.clientY };
+  // 让位排序基准：记录真实顺序，预览只在渲染层重排，不改真实数据
+  page._previewBase = (page.data.pages[page.data.currentPage] || []).slice();
+  page._previewPage = null;
+  page._previewSlot = -1;
+  page.measureRects();
+  // 1 秒长按进入编辑态（替代系统固定的 ~500ms longpress）
+  page._startLongPress(function () { page.onItemLongPress(); });
+}
+
+// 桌面图标 touchmove：只做手势判定，返回 action。
+// 'flip' 已翻页 / 'search' 标记下滑进搜索 / 'swallow' 上滑吞掉 / 'drag' 交给拖拽编排 / 'none' 忽略。
+function onItemTouchMove(page, e) {
+  const start = page._touchStart;
+  if (!start) return 'none';
+  const touch = e.touches[0];
+  const dx = touch.clientX - start.x;
+  const dy = touch.clientY - start.y;
+
+  // 长按已进入编辑态时放宽判定：iPhone 里按住后轻微移动就应开始拖动。
+  if (!start.moved) {
+    const distance = Math.sqrt(dx * dx + dy * dy);
+
+    // 用「本次是否长按」区分滑动与拖动，判定放在时间/距离门槛之前。
+    if (!page._itemDidLongPress && !start.swiped) {
+      const swipe = detectSwipe(start, e);
+      if (swipe === 'horizontal') {
+        page._cancelLongPress();
+        start.swiped = true;
+        const count = page.data.pages.length;
+        const p = page.data.currentPage + (dx < 0 ? 1 : -1);
+        if (p >= 0 && p < count) {
+          page._itemSwipedAt = Date.now();
+          page._dragTargetPage = p;
+          start.targetPage = p;
+          page.setData({ currentPage: p }, function () {
+            page.measureRects();
+            page._flashDots();
+          });
+        }
+        return 'flip';
+      }
+      // 向上滑动：不响应；按满 1 秒后仍可任意方向移动
+      if (swipe === 'up') {
+        page._cancelLongPress();
+        start.swiped = true;
+        return 'swallow';
+      }
+      // 向下滑动进入搜索仅限非编辑态
+      if (swipe === 'down' && !page.data.editing) {
+        page._cancelLongPress();
+        start.swiped = true;
+        start.swipeDown = true;
+        return 'search';
+      }
+    }
+    // 已判定为翻页/下滑手势：整段保持手势语义
+    if (start.swiped) return 'none';
+
+    const minDistance = page._itemDidLongPress ? 3 : MOVE_TOLERANCE;
+    const minTime = page._itemDidLongPress ? 0 : 160;
+    if (distance < minDistance || Date.now() - start.time < minTime) return 'none';
+
+    start.moved = true;
+    start.switchX = touch.clientX;
+    page._cancelLongPress();
+    if (wx.vibrateShort) wx.vibrateShort({ type: 'light' });
+  }
+  return 'drag';
+}
+
+// 桌面图标 touchend 的手势收尾：清长按、记录 swiped、提取落点、判定是否进搜索。
+// 返回 { start, point, shouldSearch }；reset 构造与拖拽结算由调用方（index.js）负责。
+function onItemTouchEnd(page, e) {
+  const start = page._touchStart;
+  page._touchStart = null;
+  const touch = e && e.changedTouches && e.changedTouches[0] ? e.changedTouches[0] : null;
+  // 某些机型 touchcancel / 快速松手 changedTouches 坐标为 0，用最后一次 touchmove 兜底
+  const point = (touch && typeof touch.clientX === 'number' && (touch.clientX !== 0 || touch.clientY !== 0))
+    ? { x: touch.clientX, y: touch.clientY }
+    : (page._lastDragPoint || { x: 0, y: 0 });
+  page._cancelLongPress();
+  if (start && start.swiped) page._itemSwipedAt = Date.now();
+
+  let shouldSearch = false;
+  if (start && start.swipeDown && !page.data.searchOpen && !page.data.editing) {
+    const dy = point.y - start.y;
+    const dx = point.x - start.x;
+    shouldSearch = dy > 60 && dy > Math.abs(dx) * 1.2 && Date.now() - start.time < 1200;
+  }
+  return { start: start, point: point, shouldSearch: shouldSearch };
+}
+
+// 文件夹内图标 touchmove：只做手势判定，返回 action（文件夹无下滑进搜索）。
+function onFolderItemTouchMove(page, e) {
+  const s = page._folderDrag;
+  if (!s || !page.data.folder) return 'none';
+  const touch = e.touches[0];
+  page._folderLastPoint = { x: touch.clientX, y: touch.clientY };
+  const dx = touch.clientX - s.x;
+  const dy = touch.clientY - s.y;
+  if (!s.moved) {
+    const distance = Math.sqrt(dx * dx + dy * dy);
+    if (!page._folderItemDidLongPress && !s.swiped) {
+      const swipe = detectSwipe(s, e);
+      if (swipe === 'horizontal') {
+        page._cancelLongPress();
+        s.swiped = true;
+        const count = page.data.folderPages.length;
+        const p = page.data.folderCurrent + (dx < 0 ? 1 : -1);
+        if (p >= 0 && p < count) {
+          page._folderSwipedAt = Date.now();
+          page.setData({ folderCurrent: p }, function () { page.measureRects(); });
+        }
+        return 'flip';
+      }
+      // 向上滑动：不响应；按满 1 秒后仍可拖动
+      if (swipe === 'up') {
+        page._cancelLongPress();
+        s.swiped = true;
+        return 'swallow';
+      }
+    }
+    if (s.swiped) return 'none';
+    const minDistance = page._folderItemDidLongPress ? 3 : MOVE_TOLERANCE;
+    const minTime = page._folderItemDidLongPress ? 0 : 160;
+    if (distance < minDistance || Date.now() - s.time < minTime) return 'none';
+    s.moved = true;
+    page._cancelLongPress();
+    if (wx.vibrateShort) wx.vibrateShort({ type: 'light' });
+  }
+  return 'drag';
+}
+
+module.exports = {
+  MOVE_TOLERANCE: MOVE_TOLERANCE,
+  detectSwipe: detectSwipe,
+  onItemTouchStart: onItemTouchStart,
+  onItemTouchMove: onItemTouchMove,
+  onItemTouchEnd: onItemTouchEnd,
+  onFolderItemTouchMove: onFolderItemTouchMove
+};
