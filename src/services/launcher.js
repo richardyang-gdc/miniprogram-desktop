@@ -3,8 +3,9 @@
  *
  * 所有图标点击的跳转分支统一收口到这里，页面只做编排：
  * - miniapp：短链优先、AppID 兜底、无链接弹配置提示、cancel 静默；保持现有行为逐字不变。
+ * - official/article：handler 自带 launch（微信官方 API 直跳），由注册表实现。
  * - folder / system：返回 action 交页面处理（打开文件夹 / 触发 Feature action）。
- * - official/article/widget 空壳与未注册 kind：友好提示，不白屏。
+ * - widget 空壳与未注册 kind：友好提示，不白屏。
  */
 
 const kinds = require('../registry/item-kinds.js');
@@ -22,19 +23,23 @@ function launch(item, page) {
   if (kind === 'system') return { action: 'system' };
 
   const handler = kinds.get(kind);
-  // miniapp 是首个已实现的图标类型，无需在注册表挂 launch 字段；
-  // 有自定义 launch 的类型同样走跳转。空壳/未注册类型才提示，不白屏。
-  if (kind !== 'miniapp' && (!handler || typeof handler.launch !== 'function')) {
-    wx.showModal({
-      title: '暂不支持',
-      content: '「' + (handler ? handler.label : '该类型') + '」图标即将支持，请先在设置中更换为小程序。',
-      showCancel: false
-    });
-    return { action: 'unsupported' };
+  // miniapp 是首个已实现的类型（跳转逻辑在本文件，注册表无需 launch）。
+  if (kind === 'miniapp') {
+    launchMiniApp(item, page);
+    return { action: 'launched' };
   }
-
-  launchMiniApp(item, page);
-  return { action: 'launched' };
+  // 阶段四：official/article 等类型在注册表提供 launch，走微信官方 API 直跳。
+  if (handler && typeof handler.launch === 'function') {
+    handler.launch(item, page);
+    return { action: 'launched' };
+  }
+  // 空壳/未注册类型：不白屏，明确提示
+  wx.showModal({
+    title: '暂不支持',
+    content: '「' + (handler ? handler.label : '该类型') + '」图标即将支持，请先在设置中更换为小程序。',
+    showCancel: false
+  });
+  return { action: 'unsupported' };
 }
 
 // 原 launchApp 逻辑逐字迁入：短链优先、AppID 兜底、cancel/TAP gesture 静默

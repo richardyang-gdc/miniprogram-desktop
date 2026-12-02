@@ -42,11 +42,52 @@
           bindtouchend="onHomeTouchEnd"
           bindtouchcancel="onHomeTouchCancel"
         >
-          <view
+          <block
             wx:for="{{dragging && previewPage && pageIndex === currentPage ? previewPage : page}}"
             wx:for-item="item"
             wx:for-index="index"
             wx:key="id"
+          >
+          <!-- 文章/公众号：纯 tap 分支（无 touchmove/touchend 兜底，保证微信点击态），保留长按进编辑态 -->
+          <view
+            wx:if="{{item.kind === 'article' || item.kind === 'official'}}"
+            class="app-item {{editing ? 'jiggling' : ''}}"
+            hover-class="app-item-hover"
+            hover-stay-time="80"
+            data-index="{{index}}"
+            data-id="{{item.id}}"
+            catchtap="onItemTap"
+            catchlongpress="noop"
+            bindtouchstart="onLinkTouchStart"
+            bindtouchend="onLinkTouchEnd"
+            bindtouchcancel="onLinkTouchEnd"
+          >
+            <view wx:if="{{editing && item.id !== 'settings'}}" class="minus" catchtouchstart="noop" catchtouchend="removeItem" catchtap="noop" data-id="{{item.id}}">−</view>
+            <view
+              class="app-icon {{item.type === 'folder' ? 'folder-icon' : ''}}"
+              style="background:{{item.icon ? 'transparent' : (item.type === 'folder' ? 'rgba(255,255,255,0.62)' : 'linear-gradient(145deg, ' + item.from + ', ' + item.to + ')')}}"
+            >
+              <image wx:if="{{item.icon}}" class="app-icon-img" src="{{item.icon}}" mode="aspectFill" />
+              <text wx:elif="{{item.type === 'app'}}" class="app-glyph">{{item.glyph}}</text>
+              <view wx:else class="folder-glyphs">
+                <view
+                  wx:for="{{item.children}}"
+                  wx:for-item="child"
+                  wx:for-index="childIndex"
+                  wx:if="{{childIndex < 4}}"
+                  class="folder-mini"
+                  style="background:{{child.icon ? 'transparent' : 'linear-gradient(145deg, ' + child.from + ', ' + child.to + ')'}}"
+                >
+                  <image wx:if="{{child.icon}}" class="folder-mini-img" src="{{child.icon}}" mode="aspectFill" />
+                  <text wx:else>{{child.glyph}}</text>
+                </view>
+              </view>
+            </view>
+            <text class="app-name">{{item.name}}</text>
+          </view>
+          <!-- 其它类型：原有完整手势分支，逐字保持不变 -->
+          <view
+            wx:else
             class="app-item {{editing ? 'jiggling' : ''}} {{dragItem && item.id === dragItem.id && dragging ? 'drag-source' : ''}} {{hitIndex === index && dragging ? 'drop-target' : ''}}"
             hover-class="app-item-hover"
             hover-stay-time="80"
@@ -82,6 +123,7 @@
             </view>
             <text class="app-name">{{item.name}}</text>
           </view>
+          </block>
         </view>
       </swiper-item>
     </swiper>
@@ -194,9 +236,47 @@
 
   <!-- 底部 Dock -->
   <view class="dock {{dockDrop ? 'dock-drop' : ''}}">
+    <block wx:for="{{dragging && previewDock ? previewDock : dockApps}}" wx:key="id">
+    <!-- 文章/公众号：纯 tap 分支（无 touchmove/touchend 兜底），保留长按进编辑态 -->
     <view
-      wx:for="{{dragging && previewDock ? previewDock : dockApps}}"
-      wx:key="id"
+      wx:if="{{item.kind === 'article' || item.kind === 'official'}}"
+      class="dock-item {{editing ? 'jiggling' : ''}}"
+      hover-class="dock-item-hover"
+      hover-stay-time="80"
+      data-index="{{index}}"
+      data-id="{{item.id}}"
+      bindtap="onDockTap"
+      catchlongpress="noop"
+      bindtouchstart="onLinkTouchStart"
+      bindtouchend="onLinkTouchEnd"
+      bindtouchcancel="onLinkTouchEnd"
+    >
+      <view wx:if="{{editing && item.id !== 'settings'}}" class="minus dock-minus" catchtouchstart="noop" catchtouchend="removeItem" catchtap="noop" data-id="{{item.id}}">−</view>
+      <view
+        class="dock-icon {{item.type === 'folder' ? 'folder-icon' : ''}}"
+        style="background:{{item.icon ? 'transparent' : (item.type === 'folder' ? 'rgba(255,255,255,0.62)' : 'linear-gradient(145deg, ' + item.from + ', ' + item.to + ')')}}"
+      >
+        <image wx:if="{{item.icon}}" class="dock-icon-img" src="{{item.icon}}" mode="aspectFill" />
+        <text wx:elif="{{item.type === 'app'}}" class="dock-glyph">{{item.glyph}}</text>
+        <view wx:else class="folder-glyphs dock-folder-glyphs">
+          <view
+            wx:for="{{item.children}}"
+            wx:for-item="child"
+            wx:for-index="childIndex"
+            wx:if="{{childIndex < 4}}"
+            class="folder-mini dock-folder-mini"
+            style="background:{{child.icon ? 'transparent' : 'linear-gradient(145deg, ' + child.from + ', ' + child.to + ')'}}"
+          >
+            <image wx:if="{{child.icon}}" class="folder-mini-img dock-folder-mini-img" src="{{child.icon}}" mode="aspectFill" />
+            <text wx:else>{{child.glyph}}</text>
+          </view>
+        </view>
+      </view>
+      <text class="dock-name">{{item.name}}</text>
+    </view>
+    <!-- 其它类型：原有完整手势分支，逐字保持不变 -->
+    <view
+      wx:else
       class="dock-item {{editing ? 'jiggling' : ''}} {{dockDropIndex === index && dragging && !previewDock ? 'dock-item-target' : ''}}"
       hover-class="dock-item-hover"
       hover-stay-time="80"
@@ -231,6 +311,7 @@
       </view>
       <text class="dock-name">{{item.name}}</text>
     </view>
+    </block>
   </view>
 
   <!-- 文件夹面板：iPhone 15 风格半透明毛玻璃竖向弹层 -->
@@ -258,10 +339,28 @@
       >
         <swiper-item wx:for="{{folderPages}}" wx:for-item="page" wx:for-index="pageIndex" wx:key="*this">
           <view class="folder-grid {{folderCurrent === pageIndex ? 'folder-grid-active' : ''}}">
+            <block wx:for="{{(dragging && previewFolder && folderCurrent === pageIndex) ? previewFolder : page}}" wx:for-item="child" wx:key="id">
+            <!-- 文章/公众号：纯 tap 分支（无 touchmove/touchend 兜底），保留长按进编辑态 -->
             <view
-              wx:for="{{(dragging && previewFolder && folderCurrent === pageIndex) ? previewFolder : page}}"
-              wx:for-item="child"
-              wx:key="id"
+              wx:if="{{child.kind === 'article' || child.kind === 'official'}}"
+              class="folder-item {{folderEditing ? 'jiggling' : ''}}"
+              data-id="{{child.id}}"
+              catchtap="onFolderItemTap"
+              catchlongpress="noop"
+              bindtouchstart="onFolderLinkTouchStart"
+              bindtouchend="onLinkTouchEnd"
+              bindtouchcancel="onLinkTouchEnd"
+            >
+              <view wx:if="{{folderEditing && child.id !== 'settings'}}" class="minus" catchtouchstart="noop" catchtouchend="removeFolderItem" catchtap="noop" data-id="{{child.id}}">−</view>
+              <view class="app-icon" style="background:{{child.icon ? 'transparent' : 'linear-gradient(145deg, ' + child.from + ', ' + child.to + ')'}}">
+                <image wx:if="{{child.icon}}" class="app-icon-img" src="{{child.icon}}" mode="aspectFill" />
+                <text wx:else class="app-glyph">{{child.glyph}}</text>
+              </view>
+              <text class="app-name">{{child.name}}</text>
+            </view>
+            <!-- 其它类型：原有完整手势分支，逐字保持不变 -->
+            <view
+              wx:else
               class="folder-item {{folderEditing ? 'jiggling' : ''}} {{dragItem && child.id === dragItem.id && dragging ? 'drag-source' : ''}}"
               data-id="{{child.id}}"
               catchtap="onFolderItemTap"
@@ -278,6 +377,7 @@
               </view>
               <text class="app-name">{{child.name}}</text>
             </view>
+            </block>
           </view>
         </swiper-item>
       </swiper>
@@ -301,15 +401,32 @@
   <!-- 编辑态：图标设置面板（AppID / 简称 / 色块） -->
   <view class="folder-mask overlay {{setting ? 'overlay-show' : 'overlay-hide'}}" bindtap="closeSetting">
     <view wx:if="{{setting}}" class="setting-panel" catchtap="noop">
-      <text class="setting-title">{{settingMode === 'new' ? '新增小程序' : '图标设置'}}</text>
+      <text class="setting-title">{{settingMode === 'new' ? '新增图标' : '图标设置'}}</text>
       <text class="setting-subtitle">{{settingMode === 'new' ? '填写信息后在桌面生成图标' : setting.name}}</text>
+
+      <!-- 新增时的类型选择：由 item-kinds.creatable 元数据驱动，新增类型不改 WXML -->
+      <block wx:if="{{settingMode === 'new'}}">
+        <view class="setting-label">图标类型</view>
+        <view class="setting-kind-row">
+          <view
+            wx:for="{{kindRows}}"
+            wx:key="id"
+            class="setting-kind-chip {{newKind === item.id ? 'selected' : ''}}"
+            data-kind="{{item.id}}"
+            hover-class="setting-btn-hover"
+            catchtap="onNewKindTap"
+          >
+            <text>{{item.label}}</text>
+          </view>
+        </view>
+      </block>
 
       <!-- 名称 -->
       <view class="setting-label">名称</view>
       <input
         class="setting-appid-input"
         value="{{setting.name}}"
-        placeholder="小程序名称"
+        placeholder="名称"
         placeholder-class="setting-ph"
         bindinput="onSettingInput"
         data-field="name"
@@ -317,26 +434,48 @@
       />
       <text wx:if="{{settingNameError}}" class="setting-name-error">名称已存在，请换一个</text>
 
-      <!-- 小程序链接（短链，跳转无需白名单） -->
-      <view class="setting-label">小程序链接</view>
-      <view class="setting-appid-row">
-        <input
-          class="setting-appid-input"
-          value="{{setting.link}}"
-          placeholder="粘贴小程序链接（必填）"
-          placeholder-class="setting-ph"
-          bindinput="onSettingInput"
-          data-field="link"
-          confirm-type="done"
-        />
-        <view class="setting-btn setting-paste" hover-class="setting-btn-hover" catchtap="pasteAppid">粘贴</view>
-      </view>
-      <view class="setting-help" catchtap="toggleSettingSteps">如何复制小程序链接？</view>
-      <view wx:if="{{settingStepsOpen}}" class="setting-steps">
-        <text class="setting-step-line">1 · 在微信里打开目标小程序。</text>
-        <text class="setting-step-line">2 · 点右上角「···」，在菜单里找到「复制链接」并点击。</text>
-        <text class="setting-step-line">3 · 回到这里点「粘贴」，再点「完成」保存。</text>
-      </view>
+      <!-- 小程序链接（短链，跳转无需白名单）；公众号/文章用自己的扩展字段 -->
+      <block wx:if="{{setting.kind === 'miniapp' || !setting.kind}}">
+        <view class="setting-label">小程序链接</view>
+        <view class="setting-appid-row">
+          <input
+            class="setting-appid-input"
+            value="{{setting.link}}"
+            placeholder="粘贴小程序链接（必填）"
+            placeholder-class="setting-ph"
+            bindinput="onSettingInput"
+            data-field="link"
+            confirm-type="done"
+          />
+          <view class="setting-btn setting-paste" hover-class="setting-btn-hover" catchtap="pasteAppid">粘贴</view>
+        </view>
+        <view class="setting-help" catchtap="toggleSettingSteps">如何复制小程序链接？</view>
+        <view wx:if="{{settingStepsOpen}}" class="setting-steps">
+          <text class="setting-step-line">1 · 在微信里打开目标小程序。</text>
+          <text class="setting-step-line">2 · 点右上角「···」，在菜单里找到「复制链接」并点击。</text>
+          <text class="setting-step-line">3 · 回到这里点「粘贴」，再点「完成」保存。</text>
+        </view>
+      </block>
+
+      <!-- 公众号原始ID / 文章链接：由 kind.fields 驱动，位置与小程序链接一致 -->
+      <block wx:for="{{settingFields}}" wx:key="key">
+        <block wx:if="{{item.type === 'custom'}}">
+          <view class="setting-label">{{item.label}}</view>
+          <input
+            class="setting-appid-input"
+            value="{{setting[item.key]}}"
+            placeholder="{{item.placeholder || item.label}}"
+            placeholder-class="setting-ph"
+            bindinput="onSettingInput"
+            data-field="{{item.key}}"
+            confirm-type="done"
+          />
+          <view wx:if="{{item.help}}" class="setting-help" data-key="{{item.key}}" catchtap="toggleSettingHelp">{{item.help}}</view>
+          <view wx:if="{{item.help && settingHelpKey === item.key}}" class="setting-steps">
+            <text wx:for="{{item.steps}}" wx:for-item="step" wx:key="*this" class="setting-step-line">{{step}}</text>
+          </view>
+        </block>
+      </block>
 
       <!-- 本地图标：选图后保存到小程序本地，未设置则兜底色块 -->
       <view class="setting-label">本地图标（可选）</view>
@@ -361,21 +500,6 @@
         data-field="glyph"
         confirm-type="done"
       />
-
-      <!-- 类型元数据扩展字段区：由 kind.fields 驱动，当前 miniapp 无 custom 字段，不渲染 -->
-      <block wx:for="{{settingFields}}" wx:key="key">
-        <view wx:if="{{item.type === 'custom'}}" class="setting-label">{{item.label}}</view>
-        <input
-          wx:if="{{item.type === 'custom'}}"
-          class="setting-appid-input"
-          value="{{setting[item.key]}}"
-          placeholder="{{item.label}}"
-          placeholder-class="setting-ph"
-          bindinput="onSettingInput"
-          data-field="{{item.key}}"
-          confirm-type="done"
-        />
-      </block>
 
       <!-- 显示色块 -->
       <view class="setting-label">图标色块</view>

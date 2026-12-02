@@ -321,10 +321,92 @@ test('阶段二：类型注册表覆盖 6 kind，未知 kind 有兜底', functio
   assert.strictEqual(kinds.get('unknown'), null);
 });
 
+test('阶段四：official/article 注册 creatable/fields/launch 并校验必填字段', function () {
+  ['official', 'article'].forEach(function (k) {
+    const handler = kinds.get(k);
+    assert.strictEqual(handler.creatable, true, k + ' 应可新增');
+    assert.strictEqual(typeof handler.launch, 'function', k + ' 应提供直跳');
+    assert.strictEqual(handler.fields.length, 1, k + ' 应有 1 个扩展字段');
+    assert.strictEqual(handler.fields[0].type, 'custom');
+  });
+  assert.strictEqual(kinds.get('official').validate({ name: '测试', username: '' }).ok, false);
+  assert.strictEqual(kinds.get('article').validate({ name: '测试', url: '' }).ok, false);
+  assert.strictEqual(kinds.get('article').validate({ name: '测试', url: 'https://mp.weixin.qq.com/s/x' }).ok, true);
+});
+
+test('阶段四：公众号/文章扩展字段写入权威 data 并往返无损', function () {
+  const official = appItem.create('official', { name: '测试号', username: 'gh_test' });
+  assert.strictEqual(official.data.username, 'gh_test');
+  assert.strictEqual(official.username, 'gh_test');
+  const legacy = appItem.toLegacy(official);
+  assert.strictEqual(legacy.username, 'gh_test');
+  // 旧 key 按设计剥离 kind；完整导出走权威 state，kind/data 均保留
+  const exported = JSON.parse(JSON.stringify(official));
+  assert.strictEqual(exported.kind, 'official');
+  assert.strictEqual(exported.data.username, 'gh_test');
+  assert.strictEqual(appItem.fromLegacy(Object.assign({}, legacy, { kind: 'official' })).data.username, 'gh_test');
+  const article = appItem.create('article', { name: '测试文', url: 'https://mp.weixin.qq.com/s/x' });
+  assert.strictEqual(article.data.url, 'https://mp.weixin.qq.com/s/x');
+  assert.strictEqual(article.url, 'https://mp.weixin.qq.com/s/x');
+});
+
+test('阶段四：公众号/文章字段带查找说明，小程序空链接提示必填', function () {
+  const kinds = require('/Users/Richard/Projects/miniprogram-manager/src/registry/item-kinds.js');
+  ['official', 'article'].forEach(function (kind) {
+    const field = kinds.get(kind).fields[0];
+    assert.strictEqual(field.type, 'custom');
+    assert.strictEqual(typeof field.help, 'string');
+    assert.strictEqual(Array.isArray(field.steps) && field.steps.length > 0, true);
+  });
+  assert.strictEqual(kinds.get('miniapp').validate({ name: 'x', link: '' }).error, '小程序链接不能为空');
+  const pageSrc = require('fs').readFileSync('/Users/Richard/Projects/miniprogram-manager/src/pages/index/index.js', 'utf8');
+  assert.strictEqual(/title: '小程序链接不能为空'/.test(pageSrc), true, '保存时空链接应给轻提示');
+});
+
+test('阶段四：launcher 通过 handler.launch 直跳公众号与文章', function () {
+  const calls = [];
+  const oldProfile = global.wx.openOfficialAccountProfile;
+  const oldArticle = global.wx.openOfficialAccountArticle;
+  global.wx.openOfficialAccountProfile = function (o) { calls.push({ type: 'profile', username: o.username }); o.success && o.success({}); };
+  global.wx.openOfficialAccountArticle = function (o) { calls.push({ type: 'article', url: o.url }); o.success && o.success({}); };
+  try {
+    assert.strictEqual(launcher.launch({ kind: 'official', name: '测试号', username: 'gh_test' }, {}).action, 'launched');
+    assert.strictEqual(launcher.launch({ kind: 'article', name: '测试文', url: 'https://mp.weixin.qq.com/s/x' }, {}).action, 'launched');
+    assert.deepStrictEqual(calls, [
+      { type: 'profile', username: 'gh_test' },
+      { type: 'article', url: 'https://mp.weixin.qq.com/s/x' }
+    ]);
+  } finally {
+    global.wx.openOfficialAccountProfile = oldProfile;
+    global.wx.openOfficialAccountArticle = oldArticle;
+  }
+});
+
 test('阶段二：launcher 对 folder/system 返回 action，不执行跳转', function () {
   assert.strictEqual(launcher.launch({ kind: 'folder' }, null).action, 'folder');
   assert.strictEqual(launcher.launch({ kind: 'system', id: 'settings' }, null).action, 'system');
   assert.strictEqual(launcher.launch(null, null).action, 'invalid');
+});
+
+test('修复：公众号/文章图标走纯 tap 分支，无 touchmove 兜底，直接跳转', function () {
+  const js = require('fs').readFileSync('/Users/Richard/Projects/miniprogram-manager/src/pages/index/index.js', 'utf8');
+  const wxml = require('fs').readFileSync('/Users/Richard/Projects/miniprogram-manager/src/pages/index/index.wxml', 'utf8');
+  // 方案 A 的死代码已清理：不再有「请再轻触」提示与 fromFallback 参数
+  assert.strictEqual(/请再轻触一次图标/.test(js), false);
+  assert.strictEqual(/fromFallback/.test(js), false);
+  // 三处纯 tap 分支：桌面/Dock 用 item.kind，文件夹用 child.kind
+  assert.strictEqual((wxml.match(/item\.kind === 'article' \|\| item\.kind === 'official'/g) || []).length, 2);
+  assert.strictEqual((wxml.match(/child\.kind === 'article' \|\| child\.kind === 'official'/g) || []).length, 1);
+  // 纯 tap 分支只绑轻量 touchstart/touchend（长按用），无 touchmove 兜底
+  assert.strictEqual(/bindtouchstart="onLinkTouchStart"/.test(wxml), true);
+  assert.strictEqual(/bindtouchstart="onFolderLinkTouchStart"/.test(wxml), true);
+  assert.strictEqual(/bindtouchend="onLinkTouchEnd"/.test(wxml), true);
+  // 新增的长按入口确实存在且只做长按启停，不调兜底跳转
+  assert.strictEqual(/onLinkTouchStart\(\) \{/.test(js), true);
+  assert.strictEqual(/onFolderLinkTouchStart\(e\) \{/.test(js), true);
+  // 其它类型的完整手势分支仍保留，普通图标行为不变
+  assert.strictEqual(/catchtouchmove="onItemTouchMove"/.test(wxml), true);
+  assert.strictEqual(/catchtouchmove="onFolderItemTouchMove"/.test(wxml), true);
 });
 
 test('修复：miniapp 图标走真实跳转，不被误判为不支持类型', function () {

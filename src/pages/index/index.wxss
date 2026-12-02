@@ -792,6 +792,33 @@
   margin: 20rpx 0 12rpx;
 }
 
+/* 新增图标的类型选择：胶囊按钮，选中高亮沿用现有语义色 */
+.setting-kind-row {
+  display: flex;
+  flex-direction: row;
+  flex-wrap: wrap;
+}
+.setting-kind-chip {
+  min-width: 120rpx;
+  height: 64rpx;
+  padding: 0 20rpx;
+  margin-right: 12rpx;
+  margin-bottom: 8rpx;
+  box-sizing: border-box;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 25rpx;
+  color: #F2F2F5;
+  background: rgba(255, 255, 255, 0.08);
+  border: 2rpx solid transparent;
+  border-radius: 20rpx;
+}
+.setting-kind-chip.selected {
+  background: rgba(255, 255, 255, 0.16);
+  border-color: rgba(111, 194, 154, 0.75);
+}
+
 .setting-appid-row {
   display: flex;
   align-items: stretch;
@@ -1210,6 +1237,11 @@
 .screen.theme-light .home-search-text,
 .screen.theme-light .setting-label,
 .screen.theme-light .guide-step-desc { color: #5A5A62; }
+.screen.theme-light .setting-kind-chip { background: rgba(255, 255, 255, 0.55); color: #333338; }
+.screen.theme-light .setting-kind-chip.selected {
+  background: rgba(255, 255, 255, 0.85);
+  border-color: rgba(95, 150, 120, 0.7);
+}
 .screen.theme-light .app-name,
 .screen.theme-light .dock-name,
 .screen.theme-light .empty,

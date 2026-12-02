@@ -21,6 +21,14 @@ function clone(v) {
   return v == null ? v : JSON.parse(JSON.stringify(v));
 }
 
+// kind.fields 中的自定义字段（如公众号 username / 文章 url）同样纳入权威 data，
+// 避免只有扁平镜像、导出后新设备读不到。
+function extraKeys(kind) {
+  const handler = kinds.get(kind);
+  if (!handler || !Array.isArray(handler.fields)) return [];
+  return handler.fields.map(function (f) { return f && f.key ? f.key : null; }).filter(Boolean);
+}
+
 // 由旧扁平字段推断 kind：settings 是系统按钮，folder 显式标记，其余为小程序
 function detectKind(item) {
   if (!isObject(item)) return 'miniapp';
@@ -45,6 +53,9 @@ function fromLegacy(item) {
   });
   const data = {};
   ['link', 'appid', 'demo'].forEach(function (k) {
+    if (Object.prototype.hasOwnProperty.call(result, k)) data[k] = result[k];
+  });
+  extraKeys(kind).forEach(function (k) {
     if (Object.prototype.hasOwnProperty.call(result, k)) data[k] = result[k];
   });
   if (kind === 'folder') {
@@ -80,6 +91,10 @@ function sync(item) {
   ['link', 'appid', 'demo'].forEach(function (k) {
     if (!has(data, k) && has(item, k)) data[k] = item[k];
   });
+  const extras = extraKeys(kind);
+  extras.forEach(function (k) {
+    if (!has(data, k) && has(item, k)) data[k] = item[k];
+  });
   if (kind === 'folder' && !Array.isArray(data.children) && Array.isArray(item.children)) {
     data.children = item.children;
   }
@@ -93,6 +108,9 @@ function sync(item) {
     if (has(style, k)) item[k] = style[k];
   });
   ['link', 'appid', 'demo'].forEach(function (k) {
+    if (has(data, k)) item[k] = data[k];
+  });
+  extras.forEach(function (k) {
     if (has(data, k)) item[k] = data[k];
   });
   if (kind === 'folder') {
@@ -149,7 +167,9 @@ function toLegacyList(list) {
 function create(kind, overrides) {
   const handler = kinds.get(kind) || kinds.get('miniapp');
   const base = handler.defaults();
-  const item = Object.assign({}, base, overrides || {});
+  // 必须显式带 kind：否则 fromLegacy 会按旧扁平字段推断成 miniapp，
+  // 导致 official/article 的扩展字段进不了权威 data。
+  const item = Object.assign({}, base, overrides || {}, { kind: handler.id });
   if (!item.id) item.id = 'app_' + Date.now();
   return sync(fromLegacy(item));
 }

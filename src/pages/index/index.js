@@ -206,6 +206,11 @@ Page({
     settingMode: 'edit',
     settingStepsOpen: false,
     settingNameError: false,
+    // 扩展字段（公众号原始ID/文章链接）帮助展开态：存当前展开的 field key
+    settingHelpKey: '',
+    // 新增图标的可选类型（由 item-kinds 注册表 creatable 元数据驱动）
+    newKind: 'miniapp',
+    kindRows: [],
     swatches: COLOR_SWATCHES,
     // 外观主题：dark 深色 / light 浅色
     theme: 'dark',
@@ -278,6 +283,9 @@ Page({
         return r.type === 'choice' && r.group === 'theme';
       }).map(function (r) {
         return { value: r.value, label: r.label, swatchClass: r.swatchClass };
+      }),
+      kindRows: itemKinds.all().filter(function (k) { return k.creatable; }).map(function (k) {
+        return { id: k.id, label: k.label };
       })
     });
     this._applyThemeBg(this.data.theme);
@@ -597,6 +605,28 @@ Page({
   },
   onSearchItemTouchEnd() {
     this._cancelLongPress();
+  },
+
+  // 文章/公众号图标的纯 tap 分支专用：只做长按启停与标记清零，
+  // 不注册 touchmove/兜底 setTimeout，保证 wx.openOfficialAccountArticle 拿到点击态。
+  // 桌面/Dock/文件夹三处共用；长按仍可进编辑态，松手补发的 tap 由 _itemDidLongPress 吞掉。
+  onLinkTouchStart() {
+    this._itemDidLongPress = false;
+    const that = this;
+    this._startLongPress(function () { that.onItemLongPress(); });
+  },
+  onLinkTouchEnd() {
+    this._cancelLongPress();
+  },
+  // 文件夹内的纯 tap 分支：长按走文件夹专属入口，设置 _folderItemDidLongPress，
+  // 避免松手补发的 tap 误弹设置面板（与原有 _handleFolderItemTap 守卫配套）。
+  onFolderLinkTouchStart(e) {
+    this._folderItemDidLongPress = false;
+    const id = e.currentTarget.dataset.id;
+    const that = this;
+    this._startLongPress(function () {
+      that.onFolderItemLongPress({ currentTarget: { dataset: { id: id } } });
+    });
   },
 
   // 滑动时短暂显示页码点，1 秒后恢复搜索图标
@@ -952,7 +982,9 @@ Page({
       this.openSetting(JSON.parse(JSON.stringify(item)));
       return;
     }
-    // 非编辑态：跳转统一收口到 launcher
+    // 非编辑态：跳转统一收口到 launcher。
+    // 公众号/文章图标已改为纯 tap 分支（WXML 无 touchmove/touchend 兜底），
+    // 点击态由微信在同步 tap 栈中授予，直接跳转即可。
     this.launchApp(item);
   },
 
@@ -977,18 +1009,38 @@ Page({
       setting: setting,
       settingMode: 'edit',
       settingStepsOpen: false,
+      settingHelpKey: "",
       settingNameError: false,
       settingFields: this._fieldsForKind(setting.kind)
     });
   },
 
-  // 顶栏加号：新增小程序到当前桌面（用模型 create 生成，不再手写旧字段）
+  // 新增面板的类型选择：按注册表 defaults 重建草稿，已填名称保留，字段区随类型切换
+  onNewKindTap(e) {
+    if (this.data.settingMode !== 'new') return;
+    const kind = e.currentTarget.dataset.kind;
+    if (!kind || kind === this.data.newKind) return;
+    const name = (this.data.setting && this.data.setting.name) || '';
+    const created = appItem.create(kind, { id: 'app_' + Date.now(), name: name });
+    this.setData({
+      newKind: kind,
+      setting: created,
+      settingNameError: false,
+      settingHelpKey: "",
+      settingFields: this._fieldsForKind(kind)
+    });
+    if (wx.vibrateShort) wx.vibrateShort({ type: 'light' });
+  },
+
+  // 顶栏加号：新增图标到当前桌面（类型由面板选择，用模型 create 生成）
   openNewSetting() {
-    const created = appItem.create('miniapp', { id: 'app_' + Date.now() });
+    const kind = this.data.newKind || 'miniapp';
+    const created = appItem.create(kind, { id: 'app_' + Date.now() });
     this.setData({
       setting: created,
       settingMode: 'new',
       settingStepsOpen: false,
+      settingHelpKey: "",
       settingNameError: false,
       settingFields: this._fieldsForKind(created.kind)
     });
@@ -996,7 +1048,7 @@ Page({
   },
 
   closeSetting() {
-    this.setData({ setting: null, settingStepsOpen: false, settingNameError: false });
+    this.setData({ setting: null, settingStepsOpen: false, settingHelpKey: "", settingNameError: false });
   },
 
   onSettingInput(e) {
@@ -1036,6 +1088,12 @@ Page({
 
   toggleSettingSteps() {
     this.setData({ settingStepsOpen: !this.data.settingStepsOpen });
+  },
+
+  // 扩展字段的「如何找到…」帮助：同一时刻只展开一个，再点收起
+  toggleSettingHelp(e) {
+    const key = e.currentTarget.dataset.key || '';
+    this.setData({ settingHelpKey: this.data.settingHelpKey === key ? '' : key });
   },
 
   pickSwatch(e) {
@@ -1084,18 +1142,34 @@ Page({
   saveSetting() {
     const s = this.data.setting;
     if (!s) return;
+    const kind = s.kind || 'miniapp';
+    const extra = {};
+    (this.data.settingFields || []).forEach(function (f) {
+      if (f && f.key) extra[f.key] = (s[f.key] || '').trim();
+    });
     const link = (s.link || '').trim();
     // 短链（含协议或 #小程序://）可直接跳；wx AppID 需白名单但仍保存兼容
     const isShortLink = !!link && !/^wx[0-9a-f]{16}$/i.test(link);
     const appid = /^wx[0-9a-f]{16}$/i.test(link) ? link : '';
     const placeholder = appid && (appid === 'wx0000000000000001' || appid.indexOf('0000000000') > -1);
     const canLaunch = (isShortLink || (!!appid && !placeholder));
-    const name = (s.name || '').trim() || '新小程序';
+    const defaultName = kind === 'miniapp' ? '新小程序' : (kind === 'official' ? '新公众号' : '新文章');
+    const name = (s.name || '').trim() || defaultName;
     const pages = clonePages(this.data.pages);
 
-    // 链接必填：新增或修改图标设置，为空都不保存、不生成图标，保持面板打开
-    if (!link) {
-      return;
+    if (kind === 'miniapp') {
+      // 链接必填：新增或修改小程序图标，为空不保存、面板保持打开，并给出轻提示
+      if (!link) {
+        wx.showToast({ title: '小程序链接不能为空', icon: 'none' });
+        return;
+      }
+    } else {
+      // 公众号/文章必填字段由 kind 的 validate 元数据统一校验
+      const valid = appItem.validate(Object.assign({}, s, extra, { kind: kind }));
+      if (!valid.ok) {
+        wx.showToast({ title: valid.error, icon: 'none' });
+        return;
+      }
     }
     // 名称是用户识别图标的唯一标识：桌面、文件夹、Dock 全部不允许重名
     if (this._nameExists(name, this.data.settingMode === 'new' ? null : s.id)) {
@@ -1105,17 +1179,20 @@ Page({
     }
 
     if (this.data.settingMode === 'new') {
-      const item = appItem.create('miniapp', {
+      const overrides = {
         id: s.id || ('app_' + Date.now()),
         name: name,
-        link: link,
-        appid: appid,
         icon: s.icon || '',
         glyph: (s.glyph || '').charAt(0) || name.charAt(0),
         from: s.from,
-        to: s.to,
-        demo: canLaunch ? false : true
-      });
+        to: s.to
+      };
+      if (kind === 'miniapp') {
+        Object.assign(overrides, { link: link, appid: appid, demo: canLaunch ? false : true });
+      } else {
+        Object.assign(overrides, extra, { demo: false });
+      }
+      const item = appItem.create(kind, overrides);
       // 追加到当前桌面；当前页满则在其后新建一页并跳过去
       let target = this.data.currentPage;
       if (target < 0 || target >= pages.length) target = pages.length - 1;
@@ -1126,29 +1203,34 @@ Page({
       } else {
         pages[target].push(item);
       }
-      this.setData({ setting: null, settingStepsOpen: false, settingNameError: false });
+      this.setData({ setting: null, settingStepsOpen: false, settingHelpKey: "", settingNameError: false });
       this.applyLayout(pages, { current: target });
       return;
     }
 
     const patch = {
       name: name,
-      link: link,
-      appid: appid,
       icon: s.icon || '',
       glyph: (s.glyph || '').charAt(0) || '应',
       from: s.from,
       to: s.to
     };
+    if (kind === 'miniapp') {
+      Object.assign(patch, { link: link, appid: appid });
+    } else {
+      Object.assign(patch, extra, { demo: false });
+    }
     const loc = findInPages(pages, s.id);
     if (loc) {
       const merged = Object.assign({}, pages[loc.page][loc.index], patch, {
-        // 填入短链或真实 AppID 后才允许跳转；占位示例仍保持 demo
-        demo: canLaunch ? false : pages[loc.page][loc.index].demo
+        // 小程序填入短链或真实 AppID 后才允许跳转；占位示例仍保持 demo
+        demo: kind === 'miniapp'
+          ? (canLaunch ? false : pages[loc.page][loc.index].demo)
+          : false
       });
       // fromLegacy 从扁平字段重建 kind/data/style 权威字段，再 sync 回写镜像，避免旧 data 覆盖新 link
       pages[loc.page][loc.index] = appItem.sync(appItem.fromLegacy(merged));
-      this.setData({ setting: null, settingStepsOpen: false, settingNameError: false });
+      this.setData({ setting: null, settingStepsOpen: false, settingHelpKey: "", settingNameError: false });
       this.applyLayout(pages);
       return;
     }
@@ -1159,9 +1241,11 @@ Page({
       const childIdx = indexOfId(folder.children || [], s.id);
       if (childIdx > -1) {
         folder.children[childIdx] = appItem.sync(appItem.fromLegacy(Object.assign({}, folder.children[childIdx], patch, {
-          demo: canLaunch ? false : folder.children[childIdx].demo
+          demo: kind === 'miniapp'
+            ? (canLaunch ? false : folder.children[childIdx].demo)
+            : false
         })));
-        this.setData({ setting: null, settingStepsOpen: false, settingNameError: false });
+        this.setData({ setting: null, settingStepsOpen: false, settingHelpKey: "", settingNameError: false });
         this._applyFolder(folder);
         this.setFolder(folder, {
           editing: this.data.folderEditing,
@@ -1175,9 +1259,9 @@ Page({
     const dockIdx = indexOfId(dock, s.id);
     if (dockIdx > -1) {
       dock[dockIdx] = appItem.sync(appItem.fromLegacy(Object.assign({}, dock[dockIdx], patch, {
-        demo: canLaunch ? false : dock[dockIdx].demo
+        demo: kind === 'miniapp' ? (canLaunch ? false : dock[dockIdx].demo) : false
       })));
-      this.setData({ setting: null, settingStepsOpen: false, settingNameError: false });
+      this.setData({ setting: null, settingStepsOpen: false, settingHelpKey: "", settingNameError: false });
       this.setDockItems(dock);
       return;
     }
@@ -1453,6 +1537,7 @@ Page({
       this.openSetting(JSON.parse(JSON.stringify(item)));
       return;
     }
+    // 公众号/文章图标已改为纯 tap 分支（WXML 无 touchmove/touchend 兜底），直接跳转
     this.launchApp(item);
   },
 
