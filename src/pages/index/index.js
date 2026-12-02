@@ -3,6 +3,7 @@ const {
   chunk,
   flatten,
   defaultPages,
+  // @deprecated 阶段一起：以下函数保留供页面纯计算使用，持久化统一走 services/storage.js
   loadPages,
   savePages,
   loadDock,
@@ -15,22 +16,28 @@ const {
   touchRecent
 } = require('../../utils/apps.js');
 
+const storage = require('../../services/storage.js');
+const features = require('../../registry/features.js');
+
 const MOVE_TOLERANCE = 8;
 const MAX_DOCK = 4;
 // 切桌面只认屏幕左右边缘的窄条；不再用相对位移判定，避免操作边缘图标就误切
 const EDGE_BAND = 20;
 const FOLDER_PAGE_SIZE = 9;
 
-// 主题偏好：深色 / 浅色，本地持久化
-const THEME_KEY = 'home_theme_v1';
+// 主题偏好：深色 / 浅色，统一存 state.settings.theme（由 storage 双写 home_theme_v1）
 function loadTheme() {
   try {
-    const value = wx.getStorageSync(THEME_KEY);
-    return value === 'light' ? 'light' : 'dark';
+    const state = storage.loadState();
+    return state.settings.theme === 'light' ? 'light' : 'dark';
   } catch (e) { return 'dark'; }
 }
 function saveTheme(value) {
-  try { wx.setStorageSync(THEME_KEY, value); } catch (e) {}
+  try {
+    const state = storage.loadState();
+    state.settings.theme = value === 'light' ? 'light' : 'dark';
+    storage.saveState(state);
+  } catch (e) {}
 }
 
 // 编辑态图标设置：可选色块（渐变起止色成对）
@@ -195,7 +202,9 @@ Page({
     swatches: COLOR_SWATCHES,
     // 外观主题：dark 深色 / light 浅色
     theme: 'dark',
-    themePanel: false
+    themePanel: false,
+    // 内置功能操作入口（由 Feature actions 驱动，onLoad 时填充）
+    featureActions: []
   },
 
   onLoad() {
@@ -229,27 +238,13 @@ Page({
     // 水平方向：左边距 ≈ 胶囊右边距，形成左右对称
     const actionLeft = Math.max(8, Math.round(windowWidth * 0.037));
 
-    let pages = loadPages();
-    let dockItems = loadDockItems();
-    if (!dockItems) {
-      // 迁移老数据：Dock 图标原本同时留在桌面，现在摘出来归 Dock 独占
-      const oldIds = loadDock();
-      dockItems = [];
-      oldIds.forEach(function (id) {
-        const item = detachItem(pages, id);
-        if (item) dockItems.push(item);
-      });
-      saveDockItems(dockItems);
-      savePages(pages);
-    }
-    // 设置是系统图标，全局只能有一个；清掉历史数据里桌面/文件夹残留的副本
-    const normalized = normalizeSettings(pages, dockItems);
-    pages = normalized.pages;
-    dockItems = normalized.dock;
-    savePages(pages);
-    saveDockItems(dockItems);
+    // 统一走 storage：优先 home_state_v3，缺失/损坏才回退旧 key 并迁移
+    const state = storage.loadState();
+    this._state = state;
+    features.callHook('onStateLoad', state);
+    const pages = state.pages;
+    const dockItems = state.dock;
     const dockIds = dockItems.map(function (it) { return it.id; });
-    saveDock(dockIds);
     const items = flatten(pages).concat(dockItems);
     this.setData({
       statusBarHeight: statusBarHeight,
@@ -264,7 +259,10 @@ Page({
       dockApps: dockItems,
       searchBottom: this._defaultSearchBottom,
       homeHeight: this._calcHomeHeight(false),
-      theme: loadTheme()
+      theme: state.settings.theme,
+      featureActions: features.getActions().map(function (a) {
+        return { id: a.id, title: a.title };
+      })
     });
     this._applyThemeBg(this.data.theme);
   },
@@ -285,6 +283,18 @@ Page({
     });
   },
 
+  // 最近使用写入统一 state（storage 双写 recent_apps_v1），避免权威 key 与旧 key 不一致
+  _touchRecent(id) {
+    if (!id) return;
+    const state = this._state || storage.loadState();
+    const recent = (state.recent || []).filter(function (r) { return r.id !== id; });
+    recent.unshift({ id: id, time: Date.now() });
+    state.recent = recent.slice(0, 20);
+    const saved = storage.saveState(state);
+    this._state = saved;
+    features.callHook('onStateSave', this._state);
+  },
+
   _calcHomeHeight(editing) {
     let windowHeight = 667;
     try {
@@ -300,9 +310,14 @@ Page({
     const nextPages = pages && pages.length ? pages : [[]];
     const nextDock = (dockItems || []).slice(0, MAX_DOCK);
     const dockIds = nextDock.map(function (it) { return it.id; });
-    savePages(nextPages);
-    saveDockItems(nextDock);
-    saveDock(dockIds);
+    // 统一落盘：home_state_v3 权威 + 全部旧 key 双写（含 dock_ids_v1 / home_layout_v2 / home_theme_v1）
+    const saved = storage.saveState(Object.assign({}, this._state || {}, {
+      pages: nextPages,
+      dock: nextDock,
+      recent: (this._state && this._state.recent) || []
+    }));
+    this._state = saved;
+    features.callHook('onStateSave', this._state);
     const items = flatten(nextPages).concat(nextDock);
     const opts = options || {};
     let current = typeof opts.current === 'number' ? opts.current : this.data.currentPage;
@@ -601,6 +616,7 @@ Page({
   onUnload() {
     if (this._dotsTimer) clearTimeout(this._dotsTimer);
     this._cancelLongPress();
+    features.callHook('onUnload');
   },
 
   // ---------- 编辑模式 ----------
@@ -1415,8 +1431,11 @@ Page({
 
   // 统一点击入口：编辑态打开设置面板，非编辑态打开文件夹 / 跳转小程序。
   // touchend 兜底与 tap 可能同时到达，用时间戳 + id 去重，只处理一次。
+  // 长按进编辑态后松手，微信仍会补发 tap：此时 _itemDidLongPress 为 true，
+  // 必须吞掉这次 tap，否则刚进编辑态就弹出设置面板。下次轻触会在 touchstart 清零标记，正常打开。
   _handleItemTap(id) {
     if (!id || this.data.dragging) return;
+    if (this._itemDidLongPress) return;
     const now = Date.now();
     if (this._lastTapId === id && now - (this._lastTapAt || 0) < 400) return;
     this._lastTapId = id;
@@ -1716,7 +1735,7 @@ Page({
     wx.navigateToMiniProgram(Object.assign({
       success() {
         // 只在真正跳转成功后记录，示例占位不会污染最近使用
-        touchRecent(item.id);
+        that._touchRecent(item.id);
         that.refreshVisible();
       },
       fail(err) {
@@ -1754,8 +1773,50 @@ Page({
   setTheme(e) {
     const theme = e.currentTarget.dataset.theme === 'light' ? 'light' : 'dark';
     if (theme === this.data.theme) return;
-    saveTheme(theme);
+    const state = this._state || storage.loadState();
+    state.settings.theme = theme;
+    const saved = storage.saveState(state);
+    this._state = saved;
+    features.callHook('onStateSave', this._state);
     this.setData({ theme: theme }, () => { this._applyThemeBg(theme); });
+  },
+
+  // Feature actions 统一入口：主题面板内的配置按钮从这里分发，页面无功能-specific 分支
+  onFeatureAction(e) {
+    const index = Number(e.currentTarget.dataset.index);
+    const action = features.getActions()[index];
+    if (!action || typeof action.run !== 'function') return;
+    action.run(this);
+  },
+
+  // 导入成功后从权威 key 重建页面状态（不硬编码解析配置字段）
+  reloadFromStorage() {
+    const state = storage.loadState();
+    this._state = state;
+    features.callHook('onStateLoad', state);
+    const pages = state.pages;
+    const dockItems = state.dock;
+    const dockIds = dockItems.map(function (it) { return it.id; });
+    const items = flatten(pages).concat(dockItems);
+    let current = this.data.currentPage;
+    if (current < 0 || current >= pages.length) current = pages.length - 1;
+    this.setData({
+      pages: pages,
+      items: items,
+      currentPage: current,
+      visibleItems: buildVisible(items, this.data.keyword, dockIds),
+      dockIds: dockIds,
+      dockApps: dockItems,
+      theme: state.settings.theme,
+      dragging: false,
+      dragIndex: -1,
+      dragItem: null,
+      dropIndex: -1,
+      hitIndex: -1
+    }, () => {
+      this.measureRects();
+      this._applyThemeBg(state.settings.theme);
+    });
   },
   _applyThemeBg(theme) {
     const light = theme === 'light';
@@ -1930,6 +1991,8 @@ Page({
   // 与桌面 _handleItemTap 共用 _lastTapId/_lastTapAt 去重，tap 与 touchend 兜底只生效一次。
   _handleFolderItemTap(id) {
     if (!id || this.data.dragging) return;
+    // 与桌面一致：吞掉长按松手后微信补发的 tap，避免刚进编辑态就弹设置面板
+    if (this._folderItemDidLongPress) return;
     const now = Date.now();
     if (this._lastTapId === id && now - (this._lastTapAt || 0) < 400) return;
     this._lastTapId = id;

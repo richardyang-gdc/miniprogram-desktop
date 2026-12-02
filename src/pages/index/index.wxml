@@ -439,6 +439,18 @@
         <text wx:if="{{theme === 'light'}}" class="theme-check">✓</text>
       </view>
       <view class="theme-hint">设置会自动保存在本机</view>
+      <!-- 配置操作区：由 Feature actions 驱动，新增内置功能不改此段；
+           样式复用 theme-option，避免引入任何新的尺寸/间距/颜色 -->
+      <view
+        wx:for="{{featureActions}}"
+        wx:key="id"
+        class="theme-option"
+        hover-class="theme-option-hover"
+        data-index="{{index}}"
+        catchtap="onFeatureAction"
+      >
+        <text class="theme-option-name">{{item.title}}</text>
+      </view>
     </view>
   </view>
 </view>

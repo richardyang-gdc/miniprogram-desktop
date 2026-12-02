@@ -5,6 +5,10 @@
  * 2. 用户删除 / 分组后的桌面布局存在本地 storage，重启后保留。
  * 3. 接入真实小程序：改 appid、demo 改 false，并在 app.json 白名单加同一 AppID。
  * 4. 图标用 CSS 渐变色块 + 单字绘制，无需图片资源。
+ *
+ * @deprecated 阶段一起：loadPages/savePages/loadDock/saveDock/loadDockItems/
+ * saveDockItems/loadRecent/touchRecent 等持久化函数已由 services/storage.js 收拢，
+ * 仅保留供回退兼容与纯计算函数引用，页面不再直接调用。
  */
 
 const APPS = [
