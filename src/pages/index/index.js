@@ -206,7 +206,7 @@ Page({
     settingMode: 'edit',
     settingStepsOpen: false,
     settingNameError: false,
-    // 扩展字段（公众号原始ID/文章链接）帮助展开态：存当前展开的 field key
+    // 扩展字段（文章链接）帮助展开态：存当前展开的 field key
     settingHelpKey: '',
     // 新增图标的可选类型（由 item-kinds 注册表 creatable 元数据驱动）
     newKind: 'miniapp',
@@ -607,7 +607,7 @@ Page({
     this._cancelLongPress();
   },
 
-  // 文章/公众号图标的纯 tap 分支专用：只做长按启停与标记清零，
+  // 文章图标的纯 tap 分支专用：只做长按启停与标记清零，
   // 不注册 touchmove/兜底 setTimeout，保证 wx.openOfficialAccountArticle 拿到点击态。
   // 桌面/Dock/文件夹三处共用；长按仍可进编辑态，松手补发的 tap 由 _itemDidLongPress 吞掉。
   onLinkTouchStart() {
@@ -983,7 +983,7 @@ Page({
       return;
     }
     // 非编辑态：跳转统一收口到 launcher。
-    // 公众号/文章图标已改为纯 tap 分支（WXML 无 touchmove/touchend 兜底），
+    // 文章图标已改为纯 tap 分支（WXML 无 touchmove/touchend 兜底），
     // 点击态由微信在同步 tap 栈中授予，直接跳转即可。
     this.launchApp(item);
   },
@@ -1153,7 +1153,7 @@ Page({
     const appid = /^wx[0-9a-f]{16}$/i.test(link) ? link : '';
     const placeholder = appid && (appid === 'wx0000000000000001' || appid.indexOf('0000000000') > -1);
     const canLaunch = (isShortLink || (!!appid && !placeholder));
-    const defaultName = kind === 'miniapp' ? '新小程序' : (kind === 'official' ? '新公众号' : '新文章');
+    const defaultName = kind === 'miniapp' ? '新小程序' : '新文章';
     const name = (s.name || '').trim() || defaultName;
     const pages = clonePages(this.data.pages);
 
@@ -1164,7 +1164,7 @@ Page({
         return;
       }
     } else {
-      // 公众号/文章必填字段由 kind 的 validate 元数据统一校验
+      // 文章必填字段由 kind 的 validate 元数据统一校验
       const valid = appItem.validate(Object.assign({}, s, extra, { kind: kind }));
       if (!valid.ok) {
         wx.showToast({ title: valid.error, icon: 'none' });
@@ -1537,7 +1537,7 @@ Page({
       this.openSetting(JSON.parse(JSON.stringify(item)));
       return;
     }
-    // 公众号/文章图标已改为纯 tap 分支（WXML 无 touchmove/touchend 兜底），直接跳转
+    // 文章图标已改为纯 tap 分支（WXML 无 touchmove/touchend 兜底），直接跳转
     this.launchApp(item);
   },
 

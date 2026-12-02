@@ -3,7 +3,7 @@
  *
  * 所有图标点击的跳转分支统一收口到这里，页面只做编排：
  * - miniapp：短链优先、AppID 兜底、无链接弹配置提示、cancel 静默；保持现有行为逐字不变。
- * - official/article：handler 自带 launch（微信官方 API 直跳），由注册表实现。
+ * - article：handler 自带 launch（微信官方 API 直跳），由注册表实现。
  * - folder / system：返回 action 交页面处理（打开文件夹 / 触发 Feature action）。
  * - widget 空壳与未注册 kind：友好提示，不白屏。
  */
@@ -28,7 +28,7 @@ function launch(item, page) {
     launchMiniApp(item, page);
     return { action: 'launched' };
   }
-  // 阶段四：official/article 等类型在注册表提供 launch，走微信官方 API 直跳。
+  // 阶段四：article 等类型在注册表提供 launch，走微信官方 API 直跳。
   if (handler && typeof handler.launch === 'function') {
     handler.launch(item, page);
     return { action: 'launched' };

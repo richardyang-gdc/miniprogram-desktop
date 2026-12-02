@@ -21,7 +21,7 @@ function clone(v) {
   return v == null ? v : JSON.parse(JSON.stringify(v));
 }
 
-// kind.fields 中的自定义字段（如公众号 username / 文章 url）同样纳入权威 data，
+// kind.fields 中的自定义字段（如文章 url）同样纳入权威 data，
 // 避免只有扁平镜像、导出后新设备读不到。
 function extraKeys(kind) {
   const handler = kinds.get(kind);
@@ -168,7 +168,7 @@ function create(kind, overrides) {
   const handler = kinds.get(kind) || kinds.get('miniapp');
   const base = handler.defaults();
   // 必须显式带 kind：否则 fromLegacy 会按旧扁平字段推断成 miniapp，
-  // 导致 official/article 的扩展字段进不了权威 data。
+  // 导致新类型的扩展字段进不了权威 data。
   const item = Object.assign({}, base, overrides || {}, { kind: handler.id });
   if (!item.id) item.id = 'app_' + Date.now();
   return sync(fromLegacy(item));

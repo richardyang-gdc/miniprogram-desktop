@@ -48,9 +48,9 @@
             wx:for-index="index"
             wx:key="id"
           >
-          <!-- 文章/公众号：纯 tap 分支（无 touchmove/touchend 兜底，保证微信点击态），保留长按进编辑态 -->
+          <!-- 文章：纯 tap 分支（无 touchmove/touchend 兜底，保证微信点击态），保留长按进编辑态 -->
           <view
-            wx:if="{{item.kind === 'article' || item.kind === 'official'}}"
+            wx:if="{{item.kind === 'article'}}"
             class="app-item {{editing ? 'jiggling' : ''}}"
             hover-class="app-item-hover"
             hover-stay-time="80"
@@ -237,9 +237,9 @@
   <!-- 底部 Dock -->
   <view class="dock {{dockDrop ? 'dock-drop' : ''}}">
     <block wx:for="{{dragging && previewDock ? previewDock : dockApps}}" wx:key="id">
-    <!-- 文章/公众号：纯 tap 分支（无 touchmove/touchend 兜底），保留长按进编辑态 -->
+    <!-- 文章：纯 tap 分支（无 touchmove/touchend 兜底），保留长按进编辑态 -->
     <view
-      wx:if="{{item.kind === 'article' || item.kind === 'official'}}"
+      wx:if="{{item.kind === 'article'}}"
       class="dock-item {{editing ? 'jiggling' : ''}}"
       hover-class="dock-item-hover"
       hover-stay-time="80"
@@ -340,9 +340,9 @@
         <swiper-item wx:for="{{folderPages}}" wx:for-item="page" wx:for-index="pageIndex" wx:key="*this">
           <view class="folder-grid {{folderCurrent === pageIndex ? 'folder-grid-active' : ''}}">
             <block wx:for="{{(dragging && previewFolder && folderCurrent === pageIndex) ? previewFolder : page}}" wx:for-item="child" wx:key="id">
-            <!-- 文章/公众号：纯 tap 分支（无 touchmove/touchend 兜底），保留长按进编辑态 -->
+            <!-- 文章：纯 tap 分支（无 touchmove/touchend 兜底），保留长按进编辑态 -->
             <view
-              wx:if="{{child.kind === 'article' || child.kind === 'official'}}"
+              wx:if="{{child.kind === 'article'}}"
               class="folder-item {{folderEditing ? 'jiggling' : ''}}"
               data-id="{{child.id}}"
               catchtap="onFolderItemTap"
@@ -434,7 +434,7 @@
       />
       <text wx:if="{{settingNameError}}" class="setting-name-error">名称已存在，请换一个</text>
 
-      <!-- 小程序链接（短链，跳转无需白名单）；公众号/文章用自己的扩展字段 -->
+      <!-- 小程序链接（短链，跳转无需白名单）；文章用自己的扩展字段 -->
       <block wx:if="{{setting.kind === 'miniapp' || !setting.kind}}">
         <view class="setting-label">小程序链接</view>
         <view class="setting-appid-row">
@@ -457,7 +457,7 @@
         </view>
       </block>
 
-      <!-- 公众号原始ID / 文章链接：由 kind.fields 驱动，位置与小程序链接一致 -->
+      <!-- 文章链接：由 kind.fields 驱动，位置与小程序链接一致 -->
       <block wx:for="{{settingFields}}" wx:key="key">
         <block wx:if="{{item.type === 'custom'}}">
           <view class="setting-label">{{item.label}}</view>

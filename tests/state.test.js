@@ -250,7 +250,7 @@ test('阶段二：kind 判定正确（miniapp / folder / system）', function ()
   assert.strictEqual(appItem.detectKind({ id: 'a', type: 'app' }), 'miniapp');
   assert.strictEqual(appItem.detectKind({ id: 'f', type: 'folder', children: [] }), 'folder');
   assert.strictEqual(appItem.detectKind({ id: 'settings', system: true }), 'system');
-  assert.strictEqual(appItem.detectKind({ id: 'x', kind: 'official' }), 'official');
+  assert.strictEqual(appItem.detectKind({ id: 'x', kind: 'official' }), 'miniapp', '未注册 kind 兜底为小程序');
 });
 
 test('阶段二：sync 生成镜像字段，旧 WXML 扁平字段保持可读', function () {
@@ -313,46 +313,36 @@ test('阶段二：名称唯一覆盖桌面/文件夹递归/Dock，excludeId 排�
   assert.strictEqual(names.exists('不存在', null, pages, dock), false);
 });
 
-test('阶段二：类型注册表覆盖 6 kind，未知 kind 有兜底', function () {
-  ['miniapp', 'system', 'folder', 'official', 'article', 'widget'].forEach(function (k) {
+test('阶段二：类型注册表覆盖 5 kind，未知 kind 有兜底', function () {
+  ['miniapp', 'system', 'folder', 'article', 'widget'].forEach(function (k) {
     assert.strictEqual(kinds.has(k), true, '未注册 kind: ' + k);
     assert.ok(kinds.get(k).label);
   });
   assert.strictEqual(kinds.get('unknown'), null);
 });
 
-test('阶段四：official/article 注册 creatable/fields/launch 并校验必填字段', function () {
-  ['official', 'article'].forEach(function (k) {
+test('阶段四：article 注册 creatable/fields/launch 并校验必填字段', function () {
+  ['article'].forEach(function (k) {
     const handler = kinds.get(k);
     assert.strictEqual(handler.creatable, true, k + ' 应可新增');
     assert.strictEqual(typeof handler.launch, 'function', k + ' 应提供直跳');
     assert.strictEqual(handler.fields.length, 1, k + ' 应有 1 个扩展字段');
     assert.strictEqual(handler.fields[0].type, 'custom');
   });
-  assert.strictEqual(kinds.get('official').validate({ name: '测试', username: '' }).ok, false);
+  assert.strictEqual(kinds.get('official'), null, '公众号类型已删除');
   assert.strictEqual(kinds.get('article').validate({ name: '测试', url: '' }).ok, false);
   assert.strictEqual(kinds.get('article').validate({ name: '测试', url: 'https://mp.weixin.qq.com/s/x' }).ok, true);
 });
 
-test('阶段四：公众号/文章扩展字段写入权威 data 并往返无损', function () {
-  const official = appItem.create('official', { name: '测试号', username: 'gh_test' });
-  assert.strictEqual(official.data.username, 'gh_test');
-  assert.strictEqual(official.username, 'gh_test');
-  const legacy = appItem.toLegacy(official);
-  assert.strictEqual(legacy.username, 'gh_test');
-  // 旧 key 按设计剥离 kind；完整导出走权威 state，kind/data 均保留
-  const exported = JSON.parse(JSON.stringify(official));
-  assert.strictEqual(exported.kind, 'official');
-  assert.strictEqual(exported.data.username, 'gh_test');
-  assert.strictEqual(appItem.fromLegacy(Object.assign({}, legacy, { kind: 'official' })).data.username, 'gh_test');
+test('阶段四：文章扩展字段写入权威 data 并往返无损', function () {
   const article = appItem.create('article', { name: '测试文', url: 'https://mp.weixin.qq.com/s/x' });
   assert.strictEqual(article.data.url, 'https://mp.weixin.qq.com/s/x');
   assert.strictEqual(article.url, 'https://mp.weixin.qq.com/s/x');
 });
 
-test('阶段四：公众号/文章字段带查找说明，小程序空链接提示必填', function () {
+test('阶段四：文章字段带查找说明，小程序空链接提示必填', function () {
   const kinds = require('/Users/Richard/Projects/miniprogram-manager/src/registry/item-kinds.js');
-  ['official', 'article'].forEach(function (kind) {
+  ['article'].forEach(function (kind) {
     const field = kinds.get(kind).fields[0];
     assert.strictEqual(field.type, 'custom');
     assert.strictEqual(typeof field.help, 'string');
@@ -363,21 +353,16 @@ test('阶段四：公众号/文章字段带查找说明，小程序空链接提�
   assert.strictEqual(/title: '小程序链接不能为空'/.test(pageSrc), true, '保存时空链接应给轻提示');
 });
 
-test('阶段四：launcher 通过 handler.launch 直跳公众号与文章', function () {
+test('阶段四：launcher 通过 handler.launch 直跳文章', function () {
   const calls = [];
-  const oldProfile = global.wx.openOfficialAccountProfile;
   const oldArticle = global.wx.openOfficialAccountArticle;
-  global.wx.openOfficialAccountProfile = function (o) { calls.push({ type: 'profile', username: o.username }); o.success && o.success({}); };
   global.wx.openOfficialAccountArticle = function (o) { calls.push({ type: 'article', url: o.url }); o.success && o.success({}); };
   try {
-    assert.strictEqual(launcher.launch({ kind: 'official', name: '测试号', username: 'gh_test' }, {}).action, 'launched');
     assert.strictEqual(launcher.launch({ kind: 'article', name: '测试文', url: 'https://mp.weixin.qq.com/s/x' }, {}).action, 'launched');
     assert.deepStrictEqual(calls, [
-      { type: 'profile', username: 'gh_test' },
       { type: 'article', url: 'https://mp.weixin.qq.com/s/x' }
     ]);
   } finally {
-    global.wx.openOfficialAccountProfile = oldProfile;
     global.wx.openOfficialAccountArticle = oldArticle;
   }
 });
@@ -388,15 +373,15 @@ test('阶段二：launcher 对 folder/system 返回 action，不执行跳转', f
   assert.strictEqual(launcher.launch(null, null).action, 'invalid');
 });
 
-test('修复：公众号/文章图标走纯 tap 分支，无 touchmove 兜底，直接跳转', function () {
+test('修复：文章图标走纯 tap 分支，无 touchmove 兜底，直接跳转', function () {
   const js = require('fs').readFileSync('/Users/Richard/Projects/miniprogram-manager/src/pages/index/index.js', 'utf8');
   const wxml = require('fs').readFileSync('/Users/Richard/Projects/miniprogram-manager/src/pages/index/index.wxml', 'utf8');
   // 方案 A 的死代码已清理：不再有「请再轻触」提示与 fromFallback 参数
   assert.strictEqual(/请再轻触一次图标/.test(js), false);
   assert.strictEqual(/fromFallback/.test(js), false);
   // 三处纯 tap 分支：桌面/Dock 用 item.kind，文件夹用 child.kind
-  assert.strictEqual((wxml.match(/item\.kind === 'article' \|\| item\.kind === 'official'/g) || []).length, 2);
-  assert.strictEqual((wxml.match(/child\.kind === 'article' \|\| child\.kind === 'official'/g) || []).length, 1);
+  assert.strictEqual((wxml.match(/item\.kind === 'article'/g) || []).length, 2);
+  assert.strictEqual((wxml.match(/child\.kind === 'article'/g) || []).length, 1);
   // 纯 tap 分支只绑轻量 touchstart/touchend（长按用），无 touchmove 兜底
   assert.strictEqual(/bindtouchstart="onLinkTouchStart"/.test(wxml), true);
   assert.strictEqual(/bindtouchstart="onFolderLinkTouchStart"/.test(wxml), true);
