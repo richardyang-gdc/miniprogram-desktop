@@ -362,6 +362,21 @@
         confirm-type="done"
       />
 
+      <!-- 类型元数据扩展字段区：由 kind.fields 驱动，当前 miniapp 无 custom 字段，不渲染 -->
+      <block wx:for="{{settingFields}}" wx:key="key">
+        <view wx:if="{{item.type === 'custom'}}" class="setting-label">{{item.label}}</view>
+        <input
+          wx:if="{{item.type === 'custom'}}"
+          class="setting-appid-input"
+          value="{{setting[item.key]}}"
+          placeholder="{{item.label}}"
+          placeholder-class="setting-ph"
+          bindinput="onSettingInput"
+          data-field="{{item.key}}"
+          confirm-type="done"
+        />
+      </block>
+
       <!-- 显示色块 -->
       <view class="setting-label">图标色块</view>
       <view class="setting-swatches">
@@ -428,15 +443,18 @@
     <view wx:if="{{themePanel}}" class="setting-panel theme-panel" catchtap="noop">
       <view class="setting-title">主题设置</view>
       <view class="setting-subtitle">选择你喜欢的外观</view>
-      <view class="theme-option {{theme === 'dark' ? 'theme-option-active' : ''}}" data-theme="dark" hover-class="theme-option-hover" bindtap="setTheme">
-        <view class="theme-swatch theme-swatch-dark"></view>
-        <text class="theme-option-name">深色</text>
-        <text wx:if="{{theme === 'dark'}}" class="theme-check">✓</text>
-      </view>
-      <view class="theme-option {{theme === 'light' ? 'theme-option-active' : ''}}" data-theme="light" hover-class="theme-option-hover" bindtap="setTheme">
-        <view class="theme-swatch theme-swatch-light"></view>
-        <text class="theme-option-name">浅色</text>
-        <text wx:if="{{theme === 'light'}}" class="theme-check">✓</text>
+      <!-- 主题选项由 Feature settingsRows 驱动；swatchClass/label/value 与原写死值一致，外观不变 -->
+      <view
+        wx:for="{{themeRows}}"
+        wx:key="value"
+        class="theme-option {{theme === item.value ? 'theme-option-active' : ''}}"
+        data-theme="{{item.value}}"
+        hover-class="theme-option-hover"
+        bindtap="setTheme"
+      >
+        <view class="theme-swatch {{item.swatchClass}}"></view>
+        <text class="theme-option-name">{{item.label}}</text>
+        <text wx:if="{{theme === item.value}}" class="theme-check">✓</text>
       </view>
       <view class="theme-hint">设置会自动保存在本机</view>
       <!-- 配置操作区：由 Feature actions 驱动，新增内置功能不改此段；

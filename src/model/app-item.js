@@ -1,30 +1,178 @@
 /**
- * 统一图标模型（阶段一临时版）
+ * 统一图标模型 AppItem（阶段二）
  *
- * 阶段一：toLegacy / fromLegacy 为身份映射（原样返回），保证旧存储结构与现网完全一致。
- * 阶段二：扩展为完整 AppItem { id, name, kind, icon, style, data } 与 sync 镜像字段。
- * 这里先建立稳定入口，让阶段一的 storage 双写不依赖尚不存在的阶段二函数。
+ * 权威结构：{ id, name, kind, icon, style:{glyph,from,to}, data:{...} }
+ *
+ * 关键约束（红线：不改交互语义 / WXML 图标渲染零改动）：
+ * - 现有扁平字段（type/children/link/appid/demo/system/glyph/from/to）作为「镜像字段」
+ *   与权威结构共存于同一对象，由 sync() 保持两者一致。
+ * - 因此现有数百处读写扁平字段的代码与 WXML 绑定无需改动；
+ *   新增逻辑统一用 item.kind 判定，新类型只需在 item-kinds 注册。
+ * - toLegacy() 剥离 kind/style/data，供旧 key 双写，保证旧版代码读到原始结构。
  */
 
-// 阶段一：身份映射，原样返回（不做任何字段改写）
-function toLegacy(item) {
-  return item;
+const kinds = require('../registry/item-kinds.js');
+
+function isObject(v) {
+  return !!v && typeof v === 'object' && !Array.isArray(v);
 }
+
+function clone(v) {
+  return v == null ? v : JSON.parse(JSON.stringify(v));
+}
+
+// 由旧扁平字段推断 kind：settings 是系统按钮，folder 显式标记，其余为小程序
+function detectKind(item) {
+  if (!isObject(item)) return 'miniapp';
+  if (typeof item.kind === 'string' && kinds.has(item.kind)) return item.kind;
+  if (item.id === 'settings' || item.system === true) return 'system';
+  if (item.type === 'folder' || Array.isArray(item.children)) return 'folder';
+  return 'miniapp';
+}
+
+/**
+ * fromLegacy：旧扁平对象 → AppItem。
+ * 保留全部旧字段（镜像），补上 kind/style/data 权威字段。
+ * 往返无损：fromLegacy → sync → toLegacy 得到与原始扁平对象一致的字段集。
+ */
 function fromLegacy(item) {
+  if (!isObject(item)) return item;
+  const kind = detectKind(item);
+  const result = clone(item);
+  const style = {};
+  ['glyph', 'from', 'to'].forEach(function (k) {
+    if (Object.prototype.hasOwnProperty.call(result, k)) style[k] = result[k];
+  });
+  const data = {};
+  ['link', 'appid', 'demo'].forEach(function (k) {
+    if (Object.prototype.hasOwnProperty.call(result, k)) data[k] = result[k];
+  });
+  if (kind === 'folder') {
+    data.children = Array.isArray(result.children)
+      ? result.children.map(fromLegacy) : [];
+  }
+  if (kind === 'system') {
+    data.action = result.action || 'theme';
+  }
+  result.kind = kind;
+  result.style = style;
+  result.data = data;
+  return result;
+}
+
+/**
+ * sync：权威字段 → 扁平镜像字段（原地同步，幂等）。
+ * 只在写入 state 的出口调用：storage.saveState、页面 _commit / saveSetting 写回后。
+ */
+function sync(item) {
+  if (!isObject(item)) return item;
+  const kind = detectKind(item);
+  item.kind = kind;
+
+  const data = isObject(item.data) ? item.data : {};
+  const style = isObject(item.style) ? item.style : {};
+  const has = function (obj, k) { return Object.prototype.hasOwnProperty.call(obj, k); };
+
+  // 宽松输入兼容：权威字段缺失时，从现有扁平镜像补齐，避免 sync 反向清空数据
+  ['glyph', 'from', 'to'].forEach(function (k) {
+    if (!has(style, k) && has(item, k)) style[k] = item[k];
+  });
+  ['link', 'appid', 'demo'].forEach(function (k) {
+    if (!has(data, k) && has(item, k)) data[k] = item[k];
+  });
+  if (kind === 'folder' && !Array.isArray(data.children) && Array.isArray(item.children)) {
+    data.children = item.children;
+  }
+  if (kind === 'system' && !data.action) data.action = 'theme';
+  item.style = style;
+  item.data = data;
+
+  // 权威 → 镜像：type 与 style/data 字段
+  item.type = kind === 'folder' ? 'folder' : 'app';
+  ['glyph', 'from', 'to'].forEach(function (k) {
+    if (has(style, k)) item[k] = style[k];
+  });
+  ['link', 'appid', 'demo'].forEach(function (k) {
+    if (has(data, k)) item[k] = data[k];
+  });
+  if (kind === 'folder') {
+    const children = Array.isArray(data.children) ? data.children : [];
+    item.children = children.map(sync);
+  }
+  if (kind === 'system') item.system = true;
+
   return item;
 }
 
-// 数组版：逐项映射，保持引用语义与顺序
-function toLegacyList(list) {
-  return (list || []).map(toLegacy);
+// 数组版同步：pages 是二维数组 [[item]]，dock 是一维 [item]，都支持
+function syncList(list) {
+  return (list || []).map(function (entry) {
+    if (Array.isArray(entry)) return entry.map(sync);
+    return sync(entry);
+  });
 }
+
+/**
+ * toLegacy：剥离权威字段，还原旧扁平结构（旧 key 双写用）。
+ * 文件夹 children 递归剥离。
+ */
+function toLegacy(item) {
+  if (!isObject(item)) return item;
+  const out = {};
+  Object.keys(item).forEach(function (k) {
+    if (k === 'kind' || k === 'style' || k === 'data') return;
+    out[k] = clone(item[k]);
+  });
+  if (Array.isArray(out.children)) out.children = out.children.map(toLegacy);
+  return out;
+}
+
+// fromLegacy 数组版：pages 二维 / dock 一维均支持（递归处理文件夹 children）
 function fromLegacyList(list) {
-  return (list || []).map(fromLegacy);
+  return (list || []).map(function (entry) {
+    if (Array.isArray(entry)) return entry.map(fromLegacy);
+    return fromLegacy(entry);
+  });
+}
+
+// toLegacy 数组版：pages 二维 / dock 一维均支持，剥离全部权威字段
+function toLegacyList(list) {
+  return (list || []).map(function (entry) {
+    if (Array.isArray(entry)) return entry.map(toLegacy);
+    return toLegacy(entry);
+  });
+}
+
+/**
+ * create：按 kind handler 的 defaults 创建新图标，生成 id 并完成同步。
+ */
+function create(kind, overrides) {
+  const handler = kinds.get(kind) || kinds.get('miniapp');
+  const base = handler.defaults();
+  const item = Object.assign({}, base, overrides || {});
+  if (!item.id) item.id = 'app_' + Date.now();
+  return sync(fromLegacy(item));
+}
+
+/**
+ * validate：委托 kind handler；未注册 kind 返回明确错误，不白屏。
+ */
+function validate(item) {
+  if (!isObject(item)) return { ok: false, error: '图标数据无效' };
+  const handler = kinds.get(item.kind || detectKind(item));
+  if (!handler) return { ok: false, error: '未知图标类型' };
+  if (typeof handler.validate === 'function') return handler.validate(item);
+  return { ok: true };
 }
 
 module.exports = {
-  toLegacy: toLegacy,
+  detectKind: detectKind,
+  create: create,
+  validate: validate,
+  sync: sync,
+  syncList: syncList,
   fromLegacy: fromLegacy,
-  toLegacyList: toLegacyList,
-  fromLegacyList: fromLegacyList
+  fromLegacyList: fromLegacyList,
+  toLegacy: toLegacy,
+  toLegacyList: toLegacyList
 };

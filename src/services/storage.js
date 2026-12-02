@@ -107,8 +107,10 @@ function loadState() {
  */
 function saveState(state, options) {
   const s = state || defaultState();
-  const pages = (s.pages && s.pages.length) ? s.pages : [[]];
-  const dock = (s.dock || []).slice(0, 4);
+  // 阶段二：所有写入权威 key 的图标都经过 sync，补 kind/style/data 权威字段；
+  // 扁平镜像字段同步保留，WXML 与现有逻辑零改动。
+  const pages = appItem.syncList((s.pages && s.pages.length) ? s.pages : [[]]);
+  const dock = appItem.syncList((s.dock || []).slice(0, 4));
   const recent = (s.recent || []).slice(0, 20);
   const theme = (s.settings && s.settings.theme) === 'light' ? 'light' : 'dark';
   const normalized = {
@@ -122,7 +124,7 @@ function saveState(state, options) {
 
   set(STATE_KEY, normalized);
 
-  // 旧 key 双写：内容必须是 legacy 结构（由 toLegacy 生成，阶段一为身份映射）
+  // 旧 key 双写：内容必须是 legacy 结构（toLegacy 剥离 kind/style/data）
   const legacyPages = appItem.toLegacyList(pages);
   const legacyDock = appItem.toLegacyList(dock);
   set(LEGACY_KEYS.pages, legacyPages);

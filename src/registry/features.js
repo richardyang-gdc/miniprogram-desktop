@@ -6,8 +6,10 @@
  */
 
 const importExport = require('../features/import-export.js');
+const theme = require('../features/theme.js');
 
 const features = [
+  theme,
   importExport
 ];
 
@@ -18,9 +20,24 @@ function all() {
 function getActions() {
   const result = [];
   features.forEach(function (f) {
-    (f.actions || []).forEach(function (a) { result.push(Object.assign({ featureId: f.id }, a)); });
+    (f.actions || []).forEach(function (a) {
+      // hidden action（如 theme 的 openTheme）供注册表内部触发，不渲染成按钮
+      if (a.hidden) return;
+      result.push(Object.assign({ featureId: f.id }, a));
+    });
   });
   return result;
+}
+
+// 按 featureId + actionId 查找 action（含 hidden），供系统图标等内部触发
+function getAction(featureId, actionId) {
+  for (let i = 0; i < features.length; i++) {
+    const f = features[i];
+    if (f.id !== featureId) continue;
+    const found = (f.actions || []).find(function (a) { return a.id === actionId; });
+    if (found) return Object.assign({ featureId: f.id }, found);
+  }
+  return null;
 }
 
 function getSettingsRows() {
@@ -44,6 +61,7 @@ function callHook(name) {
 module.exports = {
   all: all,
   getActions: getActions,
+  getAction: getAction,
   getSettingsRows: getSettingsRows,
   callHook: callHook
 };

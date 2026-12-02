@@ -91,9 +91,11 @@ test('saveState → loadState 往返无损（pages/dock/recent/settings/features
 
 test('旧 key 双写完整：7 个 key 全部写入且 dock_ids_v1 一致', function () {
   resetStore();
-  const state = storage.saveState({
+  const rawPages = [[{ id: 'a', type: 'app', name: 'A' }]];
+  const pagesSnapshot = JSON.parse(JSON.stringify(rawPages)); // saveState 会原地 sync，先留快照
+  storage.saveState({
     version: 3,
-    pages: [[{ id: 'a', type: 'app', name: 'A' }]],
+    pages: rawPages,
     dock: [{ id: 'b', type: 'app', name: 'B' }],
     recent: [{ id: 'a', time: 1 }],
     settings: { theme: 'dark' },
@@ -104,7 +106,7 @@ test('旧 key 双写完整：7 个 key 全部写入且 dock_ids_v1 一致', func
     assert.ok(Object.prototype.hasOwnProperty.call(global.wx._store, keys[alias]), '缺旧 key: ' + keys[alias]);
   });
   assert.deepStrictEqual(global.wx.getStorageSync(keys.dockIds), ['b']);
-  assert.deepStrictEqual(global.wx.getStorageSync(keys.layout), state.pages[0]);
+  assert.deepStrictEqual(global.wx.getStorageSync(keys.layout), pagesSnapshot[0], '旧 key 必须是 legacy 结构（无 kind/style/data）');
   assert.strictEqual(global.wx.getStorageSync(keys.theme), 'dark');
 });
 
@@ -226,6 +228,112 @@ test('存储优先级：权威 key 存在时以 home_state_v3 为准', function 
   const loaded = storage.loadState();
   assert.strictEqual(loaded.pages[0][0].id, 'new');
   assert.strictEqual(loaded.settings.theme, 'light', '主题应以权威 key 为准');
+});
+
+// ---------- 阶段二新增 ----------
+const appItem = require('../src/model/app-item.js');
+const names = require('../src/services/names.js');
+const kinds = require('../src/registry/item-kinds.js');
+const launcher = require('../src/services/launcher.js');
+const features = require('../src/registry/features.js');
+
+test('阶段二：默认 APPS 全量 fromLegacy→sync→toLegacy 往返无损', function () {
+  const apps = require('../src/utils/apps.js').defaultLayout();
+  apps.forEach(function (raw) {
+    const original = JSON.parse(JSON.stringify(raw));
+    const roundTrip = appItem.toLegacy(appItem.sync(appItem.fromLegacy(raw)));
+    assert.deepStrictEqual(roundTrip, original, '图标 ' + raw.id + ' 往返后字段不一致');
+  });
+});
+
+test('阶段二：kind 判定正确（miniapp / folder / system）', function () {
+  assert.strictEqual(appItem.detectKind({ id: 'a', type: 'app' }), 'miniapp');
+  assert.strictEqual(appItem.detectKind({ id: 'f', type: 'folder', children: [] }), 'folder');
+  assert.strictEqual(appItem.detectKind({ id: 'settings', system: true }), 'system');
+  assert.strictEqual(appItem.detectKind({ id: 'x', kind: 'official' }), 'official');
+});
+
+test('阶段二：sync 生成镜像字段，旧 WXML 扁平字段保持可读', function () {
+  const item = appItem.sync(appItem.fromLegacy({
+    id: 'n', name: '便签', link: '#小程序://便签/x', appid: 'wx0000000000000005', glyph: '签', from: '#A', to: '#B', demo: true
+  }));
+  assert.strictEqual(item.kind, 'miniapp');
+  assert.strictEqual(item.type, 'app');
+  assert.strictEqual(item.link, '#小程序://便签/x');
+  assert.strictEqual(item.appid, 'wx0000000000000005');
+  assert.strictEqual(item.glyph, '签');
+  assert.strictEqual(item.style.glyph, '签');
+  assert.strictEqual(item.demo, true);
+  assert.strictEqual(item.data.demo, true);
+});
+
+test('阶段二：sync 是权威→镜像，fromLegacy 重建权威，改 link 不被旧 data 覆盖', function () {
+  const item = appItem.fromLegacy({ id: 'a', name: 'A', link: 'OLD', glyph: 'A', demo: false });
+  // 模拟编辑后只改扁平 link，再 fromLegacy 重建权威
+  item.link = 'NEW';
+  const rebuilt = appItem.sync(appItem.fromLegacy(item));
+  assert.strictEqual(rebuilt.data.link, 'NEW');
+  assert.strictEqual(rebuilt.link, 'NEW');
+});
+
+test('阶段二：create(kind) 生成合法对象并填充 defaults', function () {
+  const item = appItem.create('miniapp', { name: '测试', link: '#小程序://x' });
+  assert.strictEqual(item.kind, 'miniapp');
+  assert.ok(item.id && item.name === '测试');
+  assert.strictEqual(item.link, '#小程序://x');
+  assert.strictEqual(item.glyph, '应');
+  const folder = appItem.create('folder', { name: '工具' });
+  assert.strictEqual(folder.kind, 'folder');
+  assert.deepStrictEqual(folder.children, []);
+});
+
+test('阶段二：folder children 的 kind 与镜像递归同步', function () {
+  const folder = appItem.sync(appItem.fromLegacy({
+    id: 'f', type: 'folder', name: '工具', children: [
+      { id: 'c', name: '便签', glyph: '签', from: '#A', to: '#B' }
+    ]
+  }));
+  assert.strictEqual(folder.kind, 'folder');
+  assert.strictEqual(folder.children[0].kind, 'miniapp');
+  assert.strictEqual(folder.children[0].type, 'app');
+  const legacy = appItem.toLegacy(folder);
+  assert.strictEqual(legacy.children[0].kind, undefined, 'toLegacy 应剥离权威字段');
+});
+
+test('阶段二：名称唯一覆盖桌面/文件夹递归/Dock，excludeId 排除自身', function () {
+  const pages = [[
+    { id: 'a', name: '同名' },
+    { id: 'f', type: 'folder', name: '文件夹', children: [{ id: 'c', name: '内层' }] }
+  ]];
+  const dock = [{ id: 'd', name: 'Dock项' }];
+  assert.strictEqual(names.exists('同名', null, pages, dock), true);
+  assert.strictEqual(names.exists('内层', null, pages, dock), true);
+  assert.strictEqual(names.exists('Dock项', null, pages, dock), true);
+  assert.strictEqual(names.exists('同名', 'a', pages, dock), false, '重命名自身不算冲突');
+  assert.strictEqual(names.exists('不存在', null, pages, dock), false);
+});
+
+test('阶段二：类型注册表覆盖 6 kind，未知 kind 有兜底', function () {
+  ['miniapp', 'system', 'folder', 'official', 'article', 'widget'].forEach(function (k) {
+    assert.strictEqual(kinds.has(k), true, '未注册 kind: ' + k);
+    assert.ok(kinds.get(k).label);
+  });
+  assert.strictEqual(kinds.get('unknown'), null);
+});
+
+test('阶段二：launcher 对 folder/system 返回 action，不执行跳转', function () {
+  assert.strictEqual(launcher.launch({ kind: 'folder' }, null).action, 'folder');
+  assert.strictEqual(launcher.launch({ kind: 'system', id: 'settings' }, null).action, 'system');
+  assert.strictEqual(launcher.launch(null, null).action, 'invalid');
+});
+
+test('阶段二：theme Feature 已注册，settingsRows 提供 choice 行', function () {
+  assert.ok(features.getAction('theme', 'openTheme'), 'theme 的 openTheme action 未注册');
+  const rows = features.getSettingsRows().filter(function (r) { return r.type === 'choice' && r.group === 'theme'; });
+  assert.strictEqual(rows.length, 2, '主题选项应为深色/浅色两行');
+  assert.deepStrictEqual(rows.map(function (r) { return r.value; }), ['dark', 'light']);
+  // hidden action 不出现在渲染按钮列表
+  assert.strictEqual(features.getActions().some(function (a) { return a.id === 'openTheme'; }), false);
 });
 
 skip('确认弹窗属 UI 行为，放入真机验收（导出/导入二次确认不在此测）');

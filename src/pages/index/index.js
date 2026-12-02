@@ -18,6 +18,11 @@ const {
 
 const storage = require('../../services/storage.js');
 const features = require('../../registry/features.js');
+const themeFeature = require('../../features/theme.js');
+const launcher = require('../../services/launcher.js');
+const names = require('../../services/names.js');
+const appItem = require('../../model/app-item.js');
+const itemKinds = require('../../registry/item-kinds.js');
 
 const MOVE_TOLERANCE = 8;
 const MAX_DOCK = 4;
@@ -204,7 +209,11 @@ Page({
     theme: 'dark',
     themePanel: false,
     // 内置功能操作入口（由 Feature actions 驱动，onLoad 时填充）
-    featureActions: []
+    featureActions: [],
+    // 主题选项行（由 Feature settingsRows 驱动，type=choice 且 group=theme）
+    themeRows: [],
+    // 图标编辑面板的 kind 元数据扩展字段（当前内置类型无 custom 字段，不渲染）
+    settingFields: []
   },
 
   onLoad() {
@@ -262,6 +271,11 @@ Page({
       theme: state.settings.theme,
       featureActions: features.getActions().map(function (a) {
         return { id: a.id, title: a.title };
+      }),
+      themeRows: features.getSettingsRows().filter(function (r) {
+        return r.type === 'choice' && r.group === 'theme';
+      }).map(function (r) {
+        return { value: r.value, label: r.label, swatchClass: r.swatchClass };
       })
     });
     this._applyThemeBg(this.data.theme);
@@ -386,14 +400,10 @@ Page({
     return true;
   },
 
-  // 名称是用户识别图标的唯一标识：全桌面 + 文件夹 + Dock 不允许重复
+  // 名称是用户识别图标的唯一标识：全桌面 + 文件夹（递归） + Dock 不允许重复
+  // 阶段二收口到 services/names.js，页面只保留薄封装
   _nameExists(name, excludeId) {
-    const target = (name || '').trim().toLowerCase();
-    if (!target) return false;
-    return allItemEntries(this.data.pages, this.data.dockApps).some(function (entry) {
-      return entry.item.id !== excludeId &&
-        (entry.item.name || '').trim().toLowerCase() === target;
-    });
+    return names.exists(name, excludeId, this.data.pages, this.data.dockApps);
   },
 
   _uniqueName(base, excludeId) {
@@ -1441,20 +1451,23 @@ Page({
     this._lastTapId = id;
     this._lastTapAt = now;
 
-    // 设置是系统按钮：任何状态点击都打开主题设置，不跳转、不弹普通编辑面板
-    if (id === 'settings') {
-      this.openThemePanel();
-      return;
-    }
-
     const found = findInPages(this.data.pages, id);
     const item = found
       ? this.data.pages[found.page][found.index]
       : (this.data.dockApps || []).find(function (it) { return it.id === id; });
     if (!item) return;
+    const kind = appItem.detectKind(item);
+
+    // system 类的设置按钮：任何状态点击都经 Feature 注册表触发主题面板，
+    // 不跳转、不弹普通编辑面板（页面不再硬编码打开动作）
+    if (kind === 'system') {
+      const action = features.getAction('theme', 'openTheme');
+      if (action && typeof action.run === 'function') action.run(this);
+      return;
+    }
 
     // 文件夹一律打开文件夹面板；主屏处于编辑态时，内部图标也进入抖动编辑态
-    if (item.type === 'folder') {
+    if (kind === 'folder') {
       this.setFolder(JSON.parse(JSON.stringify(item)), { editing: this.data.editing });
       return;
     }
@@ -1464,7 +1477,14 @@ Page({
       this.openSetting(JSON.parse(JSON.stringify(item)));
       return;
     }
+    // 非编辑态：跳转统一收口到 launcher
     this.launchApp(item);
+  },
+
+  // 按 kind 的 fields 元数据生成扩展字段（当前内置类型均为空，面板外观不变）
+  _fieldsForKind(kind) {
+    const handler = itemKinds.get(kind);
+    return handler && Array.isArray(handler.fields) ? handler.fields.slice() : [];
   },
 
   // ---------- 编辑态：图标设置面板 ----------
@@ -1478,25 +1498,24 @@ Page({
     if (!setting.to) setting.to = '#779F85';
     if (!setting.icon) setting.icon = '';
     if (wx.vibrateShort) wx.vibrateShort({ type: 'light' });
-    this.setData({ setting: setting, settingMode: 'edit', settingStepsOpen: false, settingNameError: false });
+    this.setData({
+      setting: setting,
+      settingMode: 'edit',
+      settingStepsOpen: false,
+      settingNameError: false,
+      settingFields: this._fieldsForKind(setting.kind)
+    });
   },
 
-  // 顶栏加号：新增小程序到当前桌面
+  // 顶栏加号：新增小程序到当前桌面（用模型 create 生成，不再手写旧字段）
   openNewSetting() {
+    const created = appItem.create('miniapp', { id: 'app_' + Date.now() });
     this.setData({
-      setting: {
-        id: 'app_' + Date.now(),
-        type: 'app',
-        name: '',
-        link: '',
-        icon: '',
-        glyph: '应',
-        from: '#A9C6B4',
-        to: '#779F85'
-      },
+      setting: created,
       settingMode: 'new',
       settingStepsOpen: false,
-      settingNameError: false
+      settingNameError: false,
+      settingFields: this._fieldsForKind(created.kind)
     });
     if (wx.vibrateShort) wx.vibrateShort({ type: 'light' });
   },
@@ -1611,9 +1630,8 @@ Page({
     }
 
     if (this.data.settingMode === 'new') {
-      const item = {
+      const item = appItem.create('miniapp', {
         id: s.id || ('app_' + Date.now()),
-        type: 'app',
         name: name,
         link: link,
         appid: appid,
@@ -1622,7 +1640,7 @@ Page({
         from: s.from,
         to: s.to,
         demo: canLaunch ? false : true
-      };
+      });
       // 追加到当前桌面；当前页满则在其后新建一页并跳过去
       let target = this.data.currentPage;
       if (target < 0 || target >= pages.length) target = pages.length - 1;
@@ -1649,11 +1667,12 @@ Page({
     };
     const loc = findInPages(pages, s.id);
     if (loc) {
-      const updated = Object.assign({}, pages[loc.page][loc.index], patch, {
+      const merged = Object.assign({}, pages[loc.page][loc.index], patch, {
         // 填入短链或真实 AppID 后才允许跳转；占位示例仍保持 demo
         demo: canLaunch ? false : pages[loc.page][loc.index].demo
       });
-      pages[loc.page][loc.index] = updated;
+      // fromLegacy 从扁平字段重建 kind/data/style 权威字段，再 sync 回写镜像，避免旧 data 覆盖新 link
+      pages[loc.page][loc.index] = appItem.sync(appItem.fromLegacy(merged));
       this.setData({ setting: null, settingStepsOpen: false, settingNameError: false });
       this.applyLayout(pages);
       return;
@@ -1664,9 +1683,9 @@ Page({
       const folder = JSON.parse(JSON.stringify(this.data.folder));
       const childIdx = indexOfId(folder.children || [], s.id);
       if (childIdx > -1) {
-        folder.children[childIdx] = Object.assign({}, folder.children[childIdx], patch, {
+        folder.children[childIdx] = appItem.sync(appItem.fromLegacy(Object.assign({}, folder.children[childIdx], patch, {
           demo: canLaunch ? false : folder.children[childIdx].demo
-        });
+        })));
         this.setData({ setting: null, settingStepsOpen: false, settingNameError: false });
         this._applyFolder(folder);
         this.setFolder(folder, {
@@ -1680,9 +1699,9 @@ Page({
     const dock = (this.data.dockApps || []).slice();
     const dockIdx = indexOfId(dock, s.id);
     if (dockIdx > -1) {
-      dock[dockIdx] = Object.assign({}, dock[dockIdx], patch, {
+      dock[dockIdx] = appItem.sync(appItem.fromLegacy(Object.assign({}, dock[dockIdx], patch, {
         demo: canLaunch ? false : dock[dockIdx].demo
-      });
+      })));
       this.setData({ setting: null, settingStepsOpen: false, settingNameError: false });
       this.setDockItems(dock);
       return;
@@ -1710,52 +1729,10 @@ Page({
     });
   },
 
+  // 跳转逻辑已收口到 services/launcher.js，页面保留薄封装兼容其它调用点。
+  // 行为逐字不变：短链优先、AppID 兜底、无链接提示、cancel/TAP gesture 静默。
   launchApp(item) {
-    const that = this;
-    const name = item.name || '该小程序';
-    const link = (item.link || '').trim();
-    const appid = (item.appid || '').trim();
-
-    // 优先用短链跳转：基础库 2.18.1+ 支持，无需白名单
-    const params = {};
-    if (link && !/^wx[0-9a-f]{16}$/i.test(link)) {
-      params.shortLink = link;
-    } else if (appid || link) {
-      params.appId = appid || link;
-    } else {
-      // 无链接：示例或未配置
-      wx.showModal({
-        title: '未配置小程序链接：' + name,
-        content: '编辑模式下点该图标，在「小程序链接」里粘贴从目标小程序右上角「···」→「复制链接」得到的链接，保存后即可点击跳转。',
-        showCancel: false
-      });
-      return;
-    }
-
-    wx.navigateToMiniProgram(Object.assign({
-      success() {
-        // 只在真正跳转成功后记录，示例占位不会污染最近使用
-        that._touchRecent(item.id);
-        that.refreshVisible();
-      },
-      fail(err) {
-        const msg = err && err.errMsg ? err.errMsg : '';
-        // 微信跳转确认框点「取消」会走 fail，errMsg 含 cancel：
-        // 这是用户主动放弃，直接回到桌面，不要误报「打开失败」
-        if (/cancel/i.test(msg)) return;
-        // 点击态异常的兜底：不要弹吓人的「打开失败」，提示用户再点一次即可
-        if (/TAP gesture|user interaction/i.test(msg)) {
-          return;
-        }
-        wx.showModal({
-          title: '打开失败：' + name,
-          content: params.shortLink
-            ? '请确认链接有效且微信版本支持。' + msg
-            : '若使用 AppID，需先加入 app.json 的跳转白名单；也可改用「复制链接」方式，无需白名单。' + msg,
-          showCancel: false
-        });
-      }
-    }, params));
+    return launcher.launch(item, this);
   },
 
   onDockTap(e) {
@@ -1763,22 +1740,20 @@ Page({
     if (id) this._handleItemTap(id);
   },
 
-  // ---------- 主题设置 ----------
+  // ---------- 主题设置（薄封装，逻辑在 features/theme.js） ----------
   openThemePanel() {
-    this.setData({ themePanel: true });
+    themeFeature.open(this);
   },
   closeThemePanel() {
-    this.setData({ themePanel: false });
+    themeFeature.close(this);
   },
+  // 主题选项由 settingsRows 驱动，data-theme 传入 value
   setTheme(e) {
-    const theme = e.currentTarget.dataset.theme === 'light' ? 'light' : 'dark';
-    if (theme === this.data.theme) return;
-    const state = this._state || storage.loadState();
-    state.settings.theme = theme;
-    const saved = storage.saveState(state);
-    this._state = saved;
+    const value = e.currentTarget.dataset.theme;
+    const row = themeFeature.settingsRows.find(function (r) { return r.value === value; });
+    if (!row || typeof row.apply !== 'function') return;
+    row.apply(this);
     features.callHook('onStateSave', this._state);
-    this.setData({ theme: theme }, () => { this._applyThemeBg(theme); });
   },
 
   // Feature actions 统一入口：主题面板内的配置按钮从这里分发，页面无功能-specific 分支
@@ -1819,14 +1794,7 @@ Page({
     });
   },
   _applyThemeBg(theme) {
-    const light = theme === 'light';
-    try {
-      wx.setBackgroundColor({
-        backgroundColor: light ? '#F6F3ED' : '#0E0F13',
-        backgroundColorTop: light ? '#F6F3ED' : '#23252B',
-        backgroundColorBottom: light ? '#F6F3ED' : '#0E0F13'
-      });
-    } catch (e) {}
+    themeFeature.applyThemeBg(theme);
   },
 
   // ---------- 文件夹面板 ----------
@@ -1997,14 +1965,15 @@ Page({
     if (this._lastTapId === id && now - (this._lastTapAt || 0) < 400) return;
     this._lastTapId = id;
     this._lastTapAt = now;
-    // 设置是系统按钮：文件夹内点击同样打开主题设置
-    if (id === 'settings') {
-      this.openThemePanel();
-      return;
-    }
     const index = this._folderChildIndex(id);
     const item = this.data.folder && this.data.folder.children[index];
     if (!item) return;
+    // system 类按钮经 Feature 注册表触发主题面板（与桌面统一）
+    if (appItem.detectKind(item) === 'system') {
+      const action = features.getAction('theme', 'openTheme');
+      if (action && typeof action.run === 'function') action.run(this);
+      return;
+    }
     if (this.data.folderEditing) {
       this.openSetting(JSON.parse(JSON.stringify(item)));
       return;
