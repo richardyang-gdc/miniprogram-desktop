@@ -426,7 +426,7 @@
   <view class="folder-mask overlay {{setting ? 'overlay-show' : 'overlay-hide'}}" bindtap="closeSetting">
     <view wx:if="{{setting}}" class="setting-panel" catchtap="noop">
       <text class="setting-title">{{settingMode === 'new' ? '新增图标' : '图标设置'}}</text>
-      <text class="setting-subtitle">{{settingMode === 'new' ? '填写信息后在桌面生成图标' : setting.name}}</text>
+      <text wx:if="{{settingMode !== 'new'}}" class="setting-subtitle">{{setting.name}}</text>
 
       <!-- 新增时的类型选择：由 item-kinds.creatable 元数据驱动，新增类型不改 WXML -->
       <block wx:if="{{settingMode === 'new'}}">

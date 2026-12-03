@@ -72,7 +72,12 @@ function launchMiniApp(item, page) {
     fail(err) {
       const msg = err && err.errMsg ? err.errMsg : '';
       if (/cancel/i.test(msg)) return;
-      if (/TAP gesture|user interaction/i.test(msg)) return;
+      if (/TAP gesture|user interaction/i.test(msg)) {
+        // 偶发「非用户点击」拒绝：清掉本次去重标记，让紧随的真实 tap 能补跳，
+        // 避免表现为「点了没反应、要切编辑/点别的图标才恢复」。
+        if (typeof that._clearTapDedup === 'function') that._clearTapDedup();
+        return;
+      }
       wx.showModal({
         title: '打开失败：' + name,
         content: params.shortLink

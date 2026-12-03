@@ -46,12 +46,7 @@ const COLOR_SWATCHES = [
   { name: '霁蓝', from: '#A6BBD0', to: '#718FA8' },
   { name: '藕粉', from: '#E2B1B6', to: '#C27C84' },
   { name: '麦黄', from: '#E6D0A4', to: '#C6A570' },
-  { name: '丁香', from: '#C2B9DD', to: '#9387B9' },
-  { name: '暖橘', from: '#E4B2A4', to: '#C6806E' },
-  { name: '石墨', from: '#C2C6C9', to: '#949A9F' },
-  { name: '天青', from: '#AACBE2', to: '#76A5C9' },
-  { name: '杏色', from: '#E9C6A9', to: '#CE9E78' },
-  { name: '苔绿', from: '#ADBFBC', to: '#7C9A95' }
+  { name: '丁香', from: '#C2B9DD', to: '#9387B9' }
 ];
 
 function filterApps(items, keyword) {
@@ -977,12 +972,18 @@ Page({
     return geometry.findCoverIndex(rects || [], ids, judgeX, judgeY, selfId);
   },
 
-  // tap 被微小 touchmove 抑制时的兜底：延迟让真实 tap 先走，不再额外弹确认框
+  // tap 被微小 touchmove 抑制时的兜底：在 touchend 的同步用户点击栈里立即补发点击。
+  // 不能用 setTimeout——异步栈里 wx.navigateToMiniProgram 会被微信判为「非用户点击」
+  // 而静默失败，且残留的 _lastTapAt 会吞掉随后真实 tap（表现为点了没反应，
+  // 需切换编辑模式/点别的图标才恢复）。紧随其后的真实 tap 由 400ms 去重挡住，不会重复跳转。
   _handleTouchTapFallback(id) {
-    setTimeout(() => {
-      if (this._lastTapId === id && Date.now() - (this._lastTapAt || 0) < 400) return;
-      this._handleItemTap(id);
-    }, 120);
+    this._handleItemTap(id);
+  },
+
+  // 跳转被微信以「非用户点击」拒绝时清掉去重标记，让下一次真实点击立即生效
+  _clearTapDedup() {
+    this._lastTapId = null;
+    this._lastTapAt = 0;
   },
 
   // 阶段三 3.2.3：Dock 拖拽编排抽到 drag.js，此处仅薄封装
@@ -1652,13 +1653,10 @@ Page({
     this.launchApp(item);
   },
 
-  // tap 被微小 touchmove 抑制时的兜底，与桌面 _handleTouchTapFallback 一致：
-  // 延迟 120ms 让真实 tap 先走，再去重决定是否补一次跳转。
+  // tap 被微小 touchmove 抑制时的兜底，与桌面一致：touchend 同步栈里立即补发点击。
+  // 不用 setTimeout（异步栈会被判非用户点击而静默失败并残留去重标记）。
   _handleFolderTapFallback(id) {
-    setTimeout(() => {
-      if (this._lastTapId === id && Date.now() - (this._lastTapAt || 0) < 400) return;
-      this._handleFolderItemTap(id);
-    }, 120);
+    this._handleFolderItemTap(id);
   },
 
   // ---------- 文件夹内图标拖拽：面板内让位排序 / 拖出面板外移到桌面 ----------

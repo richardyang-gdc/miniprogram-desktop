@@ -44,34 +44,31 @@ module.exports = {
   icons: [
     // ── 桌面1 ～常用～ ──
     { id: 'timer', kind: 'system', name: '极简定时', desktop: 1 },
-    { id: 'app_1796201608271', kind: 'miniapp', name: '腾讯文档', desktop: 1, link: '#小程序://腾讯文档/d9H9xhdlPgkYuVD', glyph: '腾', from: '#AACBE2', to: '#76A5C9' },
-    { id: 'app_1796196961916', kind: 'article', name: '仰静理', desktop: 1, url: 'https://mp.weixin.qq.com/s/lStYZjsuJIEa5tyawiMlHw', glyph: '号', from: '#A9C6B4', to: '#779F85' },
-    { id: 'app_1796081701101', kind: 'miniapp', name: '跑步记录助手', desktop: 1, link: '#小程序://跑步记录助手/rvBnXfXAgiZM8rg', glyph: '跑', from: '#A9C6B4', to: '#779F85' },
-    { id: 'app_1796197125518', kind: 'article', name: '坐忘推广', desktop: 1, url: 'https://mp.weixin.qq.com/s/DYLjYthB6XFCsIshCWx5lA', icon: '/assets/icons/custom_app_1796197125518.jpg', glyph: '文', from: '#A6BBD0', to: '#718FA8' },
-    { id: 'app_1796198037876', kind: 'article', name: 'Buffet', desktop: 1, url: 'https://mp.weixin.qq.com/s/MxCV1OLFLUeHR5BhMYJDUA', glyph: '文', from: '#A6BBD0', to: '#718FA8' },
-    { id: 'app_1796242163536', kind: 'miniapp', name: '腾讯药箱', desktop: 1, link: '#小程序://腾讯健康药箱/n0g11Cv4yqAgAOk', glyph: '药', from: '#ADBFBC', to: '#7C9A95' },
-    { id: 'app_1796242785426', kind: 'miniapp', name: '吃药打卡', desktop: 1, link: '#小程序://按时吃药/B4AGeY6HYzpvc1n', glyph: '药', from: '#C2C6C9', to: '#949A9F' },
-    { id: 'app_1796256054790', kind: 'article', name: '音乐', desktop: 1, url: 'https://mp.weixin.qq.com/s/lStYZjsuJIEa5tyawiMlHw', glyph: '文', from: '#A6BBD0', to: '#718FA8' },
-    { id: 'app_1796256154889', kind: 'article', name: '钢琴', desktop: 1, url: 'https://mp.weixin.qq.com/s/VQ0GJ2fmomd5GFlYF_mhjQ', glyph: '文', from: '#A6BBD0', to: '#718FA8' },
-    { id: 'app_1796256425389', kind: 'article', name: '人间词话', desktop: 1, url: 'https://weread.qq.com/web/reader/97f32cc05c6d4f97f65e89cke4d32d5015e4da3b7fbb1fa?code=021byv1w3hzpf83S3b2w3I95d00byv1u&state=ok_userinfo%23wechat_redirect', glyph: '文', from: '#A6BBD0', to: '#718FA8' },
-    { id: 'wedevhelper', kind: 'miniapp', name: '微信开发者助手', desktop: 1, link: '#小程序://开发者助手/xufQM4uBxlsyzfx', glyph: '助', from: '#ADBFBC', to: '#7C9A95' },
+    { id: 'app_1796201608271', kind: 'miniapp', name: '腾讯文档', desktop: 1, link: '#小程序://腾讯文档/d9H9xhdlPgkYuVD', icon: '/assets/icons/custom_app_1796201608271.png', glyph: '腾', from: '#AACBE2', to: '#76A5C9' },
+    { id: 'app_1796242163536', kind: 'miniapp', name: '腾讯药箱', desktop: 1, link: '#小程序://腾讯健康药箱/n0g11Cv4yqAgAOk', icon: '/assets/icons/custom_app_1796242163536.png', glyph: '药', from: '#ADBFBC', to: '#7C9A95' },
+    { id: 'music', kind: 'miniapp', name: '网易云音乐', desktop: 1, link: '#小程序://网易云音乐听歌/OmQUwB4mHH166eH', icon: '/assets/icons/custom_music.png', glyph: '云', from: '#EE6B72', to: '#C62F3C' },
+    { id: 'app_1796242785426', kind: 'miniapp', name: '吃药打卡', desktop: 1, link: '#小程序://按时吃药/B4AGeY6HYzpvc1n', icon: '/assets/icons/custom_app_1796242785426.png', glyph: '药', from: '#C2C6C9', to: '#949A9F' },
+    { id: 'wedevhelper', kind: 'miniapp', name: '微信开发者助手', desktop: 1, link: '#小程序://开发者助手/xufQM4uBxlsyzfx', icon: '/assets/icons/custom_wedevhelper.png', glyph: '助', from: '#ADBFBC', to: '#7C9A95' },
+    { id: 'app_1796053291095', kind: 'miniapp', name: '坐忘境', desktop: 1, link: '#小程序://坐忘境/vETsjz1L5e9oBgJ', icon: '/assets/icons/custom_app_1796053291095.jpg', glyph: '坐', from: '#C2C6C9', to: '#949A9F' },
+    { id: 'app_1796299360877', kind: 'miniapp', name: '助眠冥想', desktop: 1, link: '#小程序://助眠冥想/Utbl0wkqnbmOL1c', icon: '/assets/icons/custom_app_1796299360877.png', glyph: '应', from: '#A9C6B4', to: '#779F85' },
 
     // ── 桌面2 生活与购物 ──
-    { id: 'folder_1796126426329', kind: 'folder', name: '常用工具', desktop: 2, children: [
-      { id: 'music', kind: 'miniapp', name: '网易云音乐', link: '#小程序://网易云音乐听歌/OmQUwB4mHH166eH', appid: 'wx32431e4d2e38cc7b', glyph: '云', from: '#EE6B72', to: '#C62F3C' }
-    ] },
-    { id: 'app_1796280487038', kind: 'miniapp', name: '程序员收纳盒', desktop: 2, link: '#小程序://程序收纳盒/5SLHeGuI7w82szh', glyph: '应', from: '#A9C6B4', to: '#779F85' },
+    { id: 'app_1796280487038', kind: 'miniapp', name: '程序员收纳盒', desktop: 2, link: '#小程序://程序收纳盒/5SLHeGuI7w82szh', icon: '/assets/icons/custom_app_1796280487038.png', glyph: '应', from: '#A9C6B4', to: '#779F85' },
 
     // ── 桌面3 文章收藏 ──
     { id: 'app_1796279102692', kind: 'article', name: '潜规则', desktop: 3, url: 'https://mp.weixin.qq.com/s/_kKrIOTVTgrV6TT8Mf8MiQ', glyph: '文', from: '#A6BBD0', to: '#718FA8' },
+    { id: 'app_1796197125518', kind: 'article', name: '坐忘推广', desktop: 3, url: 'https://mp.weixin.qq.com/s/DYLjYthB6XFCsIshCWx5lA', icon: '/assets/icons/custom_app_1796197125518.jpg', glyph: '文', from: '#A6BBD0', to: '#718FA8' },
+    { id: 'app_1796198037876', kind: 'article', name: 'Buffet', desktop: 3, url: 'https://mp.weixin.qq.com/s/MxCV1OLFLUeHR5BhMYJDUA', glyph: '文', from: '#A6BBD0', to: '#718FA8' },
+    { id: 'app_1796256154889', kind: 'article', name: '钢琴', desktop: 3, url: 'https://mp.weixin.qq.com/s/VQ0GJ2fmomd5GFlYF_mhjQ', glyph: '文', from: '#A6BBD0', to: '#718FA8' },
+    { id: 'app_1796256054790', kind: 'article', name: '音乐', desktop: 3, url: 'https://mp.weixin.qq.com/s/lStYZjsuJIEa5tyawiMlHw', glyph: '文', from: '#A6BBD0', to: '#718FA8' },
 
     // ── 桌面4 游戏 ──
-    { id: 'app_1796289518653', kind: 'miniapp', name: '跳一跳', desktop: 4, link: '#小程序://跳一跳/BxR1cocnYsYQqnJ', glyph: '跳', from: '#A9C6B4', to: '#779F85' },
+    { id: 'app_1796289518653', kind: 'miniapp', name: '跳一跳', desktop: 4, link: '#小程序://跳一跳/BxR1cocnYsYQqnJ', icon: '/assets/icons/custom_app_1796289518653.png', glyph: '跳', from: '#A9C6B4', to: '#779F85' },
 
     // ── Dock ──
     { id: 'settings', kind: 'system', name: '设置', dock: true },
-    { id: 'app_1796054155636', kind: 'miniapp', name: '智惠充电', dock: true, link: '#小程序://智惠充电/lqyuuoqaEpss9tH', glyph: '电', from: '#E2B1B6', to: '#C27C84' },
-    { id: 'app_1796053291095', kind: 'miniapp', name: '坐忘境', dock: true, link: '#小程序://坐忘境/YHKI5KYgxcFBhbH', glyph: '坐', from: '#C2C6C9', to: '#949A9F' },
+    { id: 'app_1796081701101', kind: 'miniapp', name: '跑步记录助手', dock: true, link: '#小程序://跑步记录助手/rvBnXfXAgiZM8rg', icon: '/assets/icons/custom_app_1796081701101.png', glyph: '跑', from: '#A9C6B4', to: '#779F85' },
+    { id: 'app_1796054155636', kind: 'miniapp', name: '智惠充电', dock: true, link: '#小程序://智惠充电/lqyuuoqaEpss9tH', icon: '/assets/icons/custom_app_1796054155636.png', glyph: '电', from: '#E2B1B6', to: '#C27C84' },
     { id: 'qqmusic', kind: 'miniapp', name: 'QQ音乐', dock: true, link: '#小程序://QQ音乐/yAL3uh9Z4NUxI2d', icon: '/assets/icons/custom_qqmusic.png', glyph: '应', from: '#E2B1B6', to: '#C27C84' }
   ]
 };
