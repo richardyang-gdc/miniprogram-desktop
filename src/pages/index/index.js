@@ -1394,6 +1394,12 @@ Page({
     action.run(this);
   },
 
+  // 设置面板最后一行「导出」：按 id 取隐藏 action，不占用备份恢复行的 chip 位
+  onExportLayout() {
+    const action = features.getAction('backup', 'exportLayout');
+    if (action && typeof action.run === 'function') action.run(this);
+  },
+
   // 导入成功后从权威 key 重建页面状态（不硬编码解析配置字段）
   reloadFromStorage() {
     const state = storage.loadState();

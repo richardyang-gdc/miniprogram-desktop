@@ -568,6 +568,73 @@ test('阶段四 4.3：backup Feature 已注册，actions 提供备份/恢复两�
   assert.strictEqual(ids.indexOf('openTheme'), -1);
 });
 
+test('导出布局：隐藏 action 不占备份恢复行，导出文本含完整桌面且排除备份快照', function () {
+  const backupFeature = require('../src/features/backup.js');
+  const ids = features.getActions().map(function (a) { return a.id; });
+  assert.strictEqual(ids.indexOf('exportLayout'), -1, '导出按钮不应出现在备份恢复三键行');
+  const action = features.getAction('backup', 'exportLayout');
+  assert.ok(action && action.hidden === true && action.title === '导出');
+  assert.strictEqual(typeof action.run, 'function');
+
+  const state = {
+    version: 4,
+    pages: [{
+      id: 'p1', name: '工作', key: 1,
+      items: [
+        { id: 'a', kind: 'miniapp', name: 'A', link: '#小程序://A/x', glyph: 'A', from: '#ffffff', to: '#000000' },
+        { id: 'f', kind: 'folder', name: '文件夹', children: [
+          { id: 'b', kind: 'miniapp', name: 'B', appid: 'wx32431e4d2e38cc7b' }
+        ] }
+      ]
+    }],
+    dock: [{ id: 'settings', kind: 'system', name: '设置', system: true }],
+    recent: [], settings: { theme: 'dark' },
+    features: { backup: { snapshots: [{ id: 'bk1', text: 'SHOULD_NOT_APPEAR' }] } }
+  };
+  const payload = JSON.parse(backupFeature.buildExportText(state));
+  assert.strictEqual(payload.app, 'miniprogram-manager');
+  assert.strictEqual(payload.version, 4);
+  assert.strictEqual(payload.state.pages.length, 1);
+  assert.strictEqual(payload.state.pages[0].name, '工作');
+  assert.strictEqual(payload.state.pages[0].key, 1);
+  assert.strictEqual(payload.state.pages[0].items[0].link, '#小程序://A/x');
+  assert.strictEqual(payload.state.pages[0].items[0].glyph, 'A');
+  assert.strictEqual(payload.state.pages[0].items[1].children[0].appid, 'wx32431e4d2e38cc7b');
+  assert.strictEqual(payload.state.dock[0].id, 'settings');
+  assert.strictEqual(payload.state.features.backup, undefined, '导出文件不得嵌套备份快照');
+  assert.strictEqual(payload.customIcons, undefined, '无自定义图标时不应产生 customIcons 字段');
+});
+
+test('导出布局：wxfile:// 自定义图标（含文件夹子项与 Dock）随 customIcons 带走且去重', function () {
+  const backupFeature = require('../src/features/backup.js');
+  const state = {
+    version: 4,
+    pages: [{ id: 'p1', name: '工作', items: [
+      { id: 'a', kind: 'miniapp', name: 'A', icon: 'wxfile://usr/icon_a.png' },
+      { id: 'f', kind: 'folder', name: '文件夹', children: [
+        { id: 'b', kind: 'miniapp', name: 'B', icon: 'wxfile://usr/icon_a.png' },
+        { id: 'c', kind: 'miniapp', name: 'C', icon: 'wxfile://usr/icon_c.png' }
+      ] }
+    ] }],
+    dock: [
+      { id: 'q', kind: 'miniapp', name: 'Q', icon: 'wxfile://usr/icon_q.png' },
+      { id: 'd', kind: 'miniapp', name: 'D', icon: '/assets/icons/settings.png' }
+    ],
+    recent: [], settings: {}, features: {}
+  };
+  const paths = backupFeature.collectCustomIconPaths(state);
+  assert.deepStrictEqual(paths.sort(),
+    ['wxfile://usr/icon_a.png', 'wxfile://usr/icon_c.png', 'wxfile://usr/icon_q.png'],
+    '应收集全部 wxfile 路径（含文件夹子项与 Dock）并去重');
+  const assets = {};
+  paths.forEach(function (p) { assets[p] = 'QkFTRTY0'; });
+  const payload = JSON.parse(backupFeature.buildExportText(state, assets));
+  assert.strictEqual(payload.customIcons['wxfile://usr/icon_q.png'], 'QkFTRTY0');
+  assert.strictEqual(Object.keys(payload.customIcons).length, 3);
+  assert.strictEqual(payload.state.pages[0].items[0].icon, 'wxfile://usr/icon_a.png',
+    'state 内保留原路径，转换工具按路径匹配替换');
+});
+
 test('阶段四 4.3：addSnapshot 最多保留 5 条、最新在前、数据写入 features.backup', function () {
   const backupFeature = require('../src/features/backup.js');
   const base = { version: 3, pages: [[{ id: 'a', type: 'app', name: 'A' }]], dock: [], recent: [], settings: { theme: 'dark' }, features: {} };
@@ -778,13 +845,27 @@ function validateMutated(mutate) {
 test('R1 出厂配置：一行一个图标，普通与系统混排，禁止 demo 占位', function () {
   const m = manifest.load();
   assert.strictEqual(m.ok, true, '当前配置必须校验通过：' + m.error);
-  assert.deepStrictEqual(m.desktops.map(function (d) { return d.id; }), [1, 2]);
+  assert.ok(m.desktops.length >= 2, '至少两个桌面');
+  const desktopIds = m.desktops.map(function (d) { return d.id; });
+  assert.strictEqual(new Set(desktopIds).size, desktopIds.length, '桌面ID 不得重复');
   const kinds = {};
   m.icons.forEach(function (i) { kinds[i.kind] = (kinds[i.kind] || 0) + 1; });
   assert.ok(kinds.miniapp >= 1 && kinds.system >= 1, '普通与系统图标应可写在同一数组');
+  assert.ok(kinds.article >= 1, '文章图标应可写在同一数组');
+  assert.ok(kinds.folder >= 1, '文件夹应可写在同一数组');
   m.icons.forEach(function (i) { assert.strictEqual(i.demo, false, i.id + ' 出厂不得是 demo'); });
   m.icons.filter(function (i) { return i.kind === 'miniapp'; }).forEach(function (i) {
     assert.ok(i.link || i.appid, i.id + ' 必须有有效链接或 AppID');
+  });
+  m.icons.filter(function (i) { return i.kind === 'article'; }).forEach(function (i) {
+    assert.ok((i.url || '').trim(), i.id + ' 文章图标必须有 url');
+  });
+  m.icons.filter(function (i) { return i.kind === 'folder'; }).forEach(function (i) {
+    assert.ok(Array.isArray(i.children), i.id + ' 文件夹必须有 children');
+    i.children.forEach(function (c) {
+      assert.strictEqual(c.placement.type, 'child', c.id + ' 子图标位置随父文件夹');
+      assert.ok(c.link || c.appid || c.url, c.id + ' 子图标必须有有效目标');
+    });
   });
   m.icons.filter(function (i) { return i.kind === 'system'; }).forEach(function (i) {
     assert.strictEqual(i.link, '', i.id + ' 系统图标不需要链接');
@@ -847,6 +928,38 @@ test('R1 出厂配置：非法配置逐项被拦截（零副作用前提）', fu
   });
 });
 
+test('R1 出厂配置：article 与 folder 的字段校验、子图标归属与签名覆盖', function () {
+  const base = {
+    desktops: [{ id: 1, name: '桌面1' }],
+    icons: [
+      { id: 'art1', kind: 'article', name: '文章', desktop: 1, url: 'https://mp.weixin.qq.com/s/x' },
+      { id: 'f1', kind: 'folder', name: '文件夹', desktop: 1, children: [
+        { id: 'kid1', kind: 'miniapp', name: '子应用', link: '#小程序://子/x' }
+      ] }
+    ]
+  };
+  const ok = manifest.validate(base);
+  assert.strictEqual(ok.ok, true, ok.error || '');
+  assert.strictEqual(ok.config.icons[0].url, 'https://mp.weixin.qq.com/s/x');
+  assert.strictEqual(ok.config.icons[1].children[0].placement.type, 'child');
+  assert.strictEqual(ok.config.icons[1].children[0].placement.parentId, 'f1');
+  const c1 = JSON.parse(JSON.stringify(base));
+  c1.icons[0].url = '';
+  assert.strictEqual(manifest.validate(c1).ok, false, '文章缺 url 应拦截');
+  const c2 = JSON.parse(JSON.stringify(base));
+  c2.icons[1].children[0].desktop = 1;
+  assert.strictEqual(manifest.validate(c2).ok, false, '子图标不得自带归属');
+  const c3 = JSON.parse(JSON.stringify(base));
+  c3.icons[1].children[0].id = 'art1';
+  assert.strictEqual(manifest.validate(c3).ok, false, '子图标 id 也要全局唯一');
+  const c4 = JSON.parse(JSON.stringify(base));
+  c4.icons[1].children[0].name = '文章';
+  assert.strictEqual(manifest.validate(c4).ok, false, '子图标名称也要全局唯一');
+  const c5 = JSON.parse(JSON.stringify(base));
+  c5.icons[1].children[0].link = '#小程序://改过/x';
+  assert.notStrictEqual(manifest.signatureOf(c5), manifest.signatureOf(base), '签名须覆盖文件夹子元素');
+});
+
 test('R1 systemPolicy：settings 强制可见，配置未列出的功能隐藏，归属按配置', function () {
   const m = manifest.load();
   assert.strictEqual(m.systemPolicy.settings.visible, true);
@@ -870,12 +983,14 @@ test('R1 full：清缓存后按配置全量建桌面（key/name/归属/无 demo�
   resetStore();
   const s = storage.loadState();
   const m = manifest.load();
-  assert.strictEqual(s.pages.length, 2, '应按配置建 2 个桌面');
-  assert.deepStrictEqual(s.pages.map(function (p) { return p.key; }), [1, 2]);
-  assert.deepStrictEqual(s.pages.map(function (p) { return p.name; }), ['桌面1', '桌面2']);
-  const p1 = itemsOf(s.pages[0]).map(function (i) { return i.id; });
-  const p2 = itemsOf(s.pages[1]).map(function (i) { return i.id; });
-  assert.ok(p1.indexOf('qqmusic') > -1 && p1.indexOf('music') > -1, '普通图标应在桌面1');
+  assert.strictEqual(s.pages.length, m.desktops.length, '应按配置建全部桌面');
+  assert.deepStrictEqual(s.pages.map(function (p) { return p.key; }), m.desktops.map(function (d) { return d.id; }));
+  assert.deepStrictEqual(s.pages.map(function (p) { return p.name; }), m.desktops.map(function (d) { return d.name; }));
+  m.icons.filter(function (i) { return i.placement.type === 'desktop'; }).forEach(function (cfg) {
+    const idx = m.desktops.map(function (d) { return d.id; }).indexOf(cfg.placement.desktopId);
+    assert.ok(itemsOf(s.pages[idx]).some(function (i) { return i.id === cfg.id; }),
+      cfg.id + ' 应落在配置声明的桌面');
+  });
   const timerCfg = m.icons.filter(function (i) { return i.id === 'timer'; })[0];
   const timerPage = m.desktops.map(function (d) { return d.id; })
     .indexOf(timerCfg.placement.desktopId);
@@ -883,11 +998,21 @@ test('R1 full：清缓存后按配置全量建桌面（key/name/归属/无 demo�
     'timer 应落在配置声明的桌面');
   assert.ok(s.dock.some(function (i) { return i.id === 'settings'; }), 'settings 应在 Dock');
   const all = [];
-  s.pages.forEach(function (p) { itemsOf(p).forEach(function (i) { all.push(i); }); });
-  s.dock.forEach(function (i) { all.push(i); });
+  function walk(list) {
+    list.forEach(function (i) {
+      all.push(i);
+      if (i.kind === 'folder' && Array.isArray(i.children)) walk(i.children);
+    });
+  }
+  s.pages.forEach(function (p) { walk(itemsOf(p)); });
+  walk(s.dock);
   all.filter(function (i) { return !systemFeatures.isSystem(i.id); }).forEach(function (i) {
     assert.notStrictEqual(i.demo, true, i.id + ' 不应是 demo 无效图标');
-    assert.ok((i.link || '').trim() || (i.appid || '').trim(), i.id + ' 不应是空链接');
+    if (i.kind === 'article') {
+      assert.ok((i.url || '').trim(), i.id + ' 文章图标应有 url');
+    } else if (i.kind !== 'folder') {
+      assert.ok((i.link || '').trim() || (i.appid || '').trim(), i.id + ' 不应是空链接');
+    }
   });
   // 代码里写死的 8 个占位/空链接图标不应出现在出厂桌面
   ['read', 'video', 'ledger', 'note', 'calendar', 'calc', 'weather', 'album'].forEach(function (id) {
@@ -895,8 +1020,45 @@ test('R1 full：清缓存后按配置全量建桌面（key/name/归属/无 demo�
       '占位图标不应出现: ' + id);
   });
   assert.strictEqual(s.features['desktop-init'].signature, m.signature);
+  const expectedIds = [];
+  m.icons.forEach(function (c) {
+    expectedIds.push(c.id);
+    (c.children || []).forEach(function (k) { expectedIds.push(k.id); });
+  });
   assert.deepStrictEqual(s.features['desktop-init'].appliedIds.slice().sort(),
-    m.icons.map(function (i) { return i.id; }).sort());
+    expectedIds.sort());
+});
+
+test('R1 full/article+folder：新类型按配置构造，子图标应用 appliedIds 防补回', function () {
+  const cfg = {
+    desktops: [{ id: 1, name: '桌面1' }],
+    icons: [
+      { id: 'a1', kind: 'article', name: '文章', desktop: 1, url: 'https://mp.weixin.qq.com/s/a', glyph: '文', from: '#A6BBD0', to: '#718FA8' },
+      { id: 'f1', kind: 'folder', name: '文件夹', desktop: 1, children: [
+        { id: 'k1', kind: 'miniapp', name: '子应用', link: '#小程序://子/x' }
+      ] }
+    ]
+  };
+  const v = manifest.validate(cfg);
+  assert.strictEqual(v.ok, true, v.error || '');
+  const m = {
+    ok: true,
+    desktops: v.config.desktops,
+    icons: v.config.icons,
+    signature: manifest.signatureOf(v.config)
+  };
+  const state = { version: 4, pages: [], dock: [], recent: [], settings: { theme: 'dark' }, features: {} };
+  const out = desktopInit.apply(state, m, { mode: 'full', signature: m.signature });
+  const built = itemsOf(out.state.pages[0]);
+  assert.strictEqual(built[0].kind, 'article');
+  assert.strictEqual(built[0].url, cfg.icons[0].url);
+  assert.strictEqual(built[1].kind, 'folder');
+  assert.strictEqual(built[1].children.length, 1);
+  assert.strictEqual(built[1].children[0].id, 'k1');
+  assert.ok(out.state.features['desktop-init'].appliedIds.indexOf('k1') > -1, '子图标 id 应进入 appliedIds');
+  built[1].children = [];
+  desktopInit.apply(out.state, m, { mode: 'sync', signature: 'changed' });
+  assert.strictEqual(built[1].children.length, 0, '用户删掉的子图标不得被补回');
 });
 
 test('R1 full 后旧 key 仍全部双写，real_apps_v1 保持 true', function () {
@@ -924,11 +1086,16 @@ test('R1 sync：老 v4 页无 key 按序号兼容、不重排、不改名称、�
   ]);
   storage.saveState(old);
   const s = storage.loadState();
-  // 配置里桌面2 有 WorkBuddy 图标，sync 会按需追加一页；但已有页不得被重排或删除
+  // 配置声明了多个桌面，sync 会按需追加页；但已有页不得被重排或删除
+  const m = manifest.load();
+  const cfgIds = m.icons.filter(function (i) { return i.kind !== 'system'; }).map(function (i) { return i.id; });
   assert.ok(s.pages.length >= 1, '已有页不得被删除');
   if (s.pages.length > 1) {
-    assert.ok(itemsOf(s.pages[1]).some(function (i) { return i.id === 'workbuddy'; }),
-      '新增页只能来自配置里桌面2 的图标，不是系统图标补位');
+    const extraIds = s.pages.slice(1).reduce(function (acc, p) {
+      return acc.concat(itemsOf(p).map(function (i) { return i.id; }));
+    }, []);
+    assert.ok(extraIds.every(function (id) { return cfgIds.indexOf(id) > -1; }),
+      '新增页只能来自配置里的普通图标，不是系统图标补位');
   }
   assert.strictEqual(s.pages[0].name, '自定义桌面', '名称不得被配置覆盖');
   const ids = itemsOf(s.pages[0]).map(function (i) { return i.id; });
@@ -937,7 +1104,7 @@ test('R1 sync：老 v4 页无 key 按序号兼容、不重排、不改名称、�
   const qq = itemsOf(s.pages[0]).filter(function (i) { return i.id === 'qqmusic'; })[0];
   assert.strictEqual(qq.link, '#小程序://手填/abc', '用户手填链接不得被覆盖');
   assert.strictEqual(qq.name, '我的QQ音乐', '用户自定义名称不得被覆盖');
-  assert.ok(ids.indexOf('music') > -1, '配置里新增的普通图标应补齐');
+  assert.ok(allIds(s).indexOf('music') > -1, '配置里新增的普通图标应补齐（含文件夹子图标）');
   assert.ok(ids.indexOf('note') > -1, '用户已有图标不得被删除');
 });
 
@@ -1137,9 +1304,11 @@ test('R1 端到端：老设备缺系统图标时经 loadState 补齐，且不新
       { name: '老桌面' })
   ], []));
   const s = storage.loadState();
-  // 系统图标补位本身不新建页；若出现额外页，只能来自配置里桌面2 的 WorkBuddy
+  // 系统图标补位本身不新建页；若出现额外页，只能来自配置里声明的普通图标
+  const m = manifest.load();
+  const cfgIds = m.icons.filter(function (i) { return i.kind !== 'system'; }).map(function (i) { return i.id; });
   assert.ok(s.pages.slice(1).every(function (p) {
-    return itemsOf(p).some(function (i) { return i.id === 'workbuddy'; });
+    return itemsOf(p).every(function (i) { return cfgIds.indexOf(i.id) > -1; });
   }), '系统图标补位不得新建桌面页');
   assert.strictEqual(s.pages[0].name, '老桌面');
   const all = [];
@@ -1147,8 +1316,9 @@ test('R1 端到端：老设备缺系统图标时经 loadState 补齐，且不新
   s.dock.forEach(function (i) { all.push(i.id); });
   assert.ok(all.indexOf('settings') > -1, 'settings 必须补齐且不可隐藏');
   assert.ok(all.indexOf('timer') > -1, '配置发布的系统功能应补齐');
-  assert.ok(all.indexOf('qqmusic') > -1 && all.indexOf('music') > -1, '配置普通图标应补齐');
-  assert.ok(all.indexOf('only') > -1, '用户原有图标不得丢失');
+  const globalIds = allIds(s);
+  assert.ok(globalIds.indexOf('qqmusic') > -1 && globalIds.indexOf('music') > -1, '配置普通图标应补齐（含文件夹子图标）');
+  assert.ok(globalIds.indexOf('only') > -1, '用户原有图标不得丢失');
 });
 
 test('R1 配置校验失败零副作用：policy 为空时引擎不启动、migrate 走原行为', function () {
@@ -1206,9 +1376,7 @@ test('R2 清理：app.json 只保留配置里真实使用的兜底 AppID', funct
 test('R2 首次安装：无旧 key 时仍按出厂配置铺桌面，且无占位图标', function () {
   resetStore();
   const s = storage.loadState();
-  const all = [];
-  s.pages.forEach(function (p) { itemsOf(p).forEach(function (i) { all.push(i.id); }); });
-  s.dock.forEach(function (i) { all.push(i.id); });
+  const all = allIds(s);
   ['read', 'video', 'ledger', 'note', 'calendar', 'calc', 'weather', 'album'].forEach(function (id) {
     assert.strictEqual(all.indexOf(id), -1, '占位图标不应出现: ' + id);
   });
@@ -1239,6 +1407,8 @@ test('R2 resetToManifest：按配置重建桌面，并在重建前自动留一�
   assert.notStrictEqual(saved.pages[0].name, '被改过的名字', 'reset 应按配置重建页面名称');
   const list = saved.features && saved.features.backup && saved.features.backup.snapshots;
   assert.ok(Array.isArray(list) && list.length > 0, '重建前应自动留一份快照');
+  assert.ok(/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2} 重置前自动备份$/.test(list[0].label),
+    '重置快照标签应为「完整时间 + 重置前自动备份」且无多余空格');
   const snap = JSON.parse(list[0].text);
   assert.strictEqual(snap.state.pages[0].name, '被改过的名字', '快照应保留重建前的桌面');
   assert.ok(snap.state.pages[0].items.some(function (i) { return i.id === 'custom'; }),
@@ -1348,31 +1518,43 @@ test('R2.5 恢复备份后不重复清理（所见即所得）', function () {
   assert.ok(allIds(storage.loadState()).indexOf('album') > -1, '下次冷启动不应再清掉恢复的图标');
 });
 
-test('R2.5 首次安装：不触发数据层清理，桌面2 铺出 WorkBuddy 且链接有效', function () {
+test('R2.5 首次安装：不触发数据层清理，配置图标全部铺出且链接有效', function () {
   resetStore();
   const s = storage.loadState();
-  assert.strictEqual(s.pages.length, 2, '配置声明 2 个桌面，应都铺出');
-  const wb = itemsOf(s.pages[1]).filter(function (i) { return i.id === 'workbuddy'; })[0];
-  assert.ok(wb, '桌面2 应有 WorkBuddy');
-  assert.strictEqual(wb.link, '#小程序://WorkBuddy/KHMgUNZRaIJJeMk');
-  assert.notStrictEqual(wb.demo, true);
+  const m = manifest.load();
+  assert.strictEqual(s.pages.length, m.desktops.length, '配置声明的桌面应都铺出');
+  const ids = allIds(s);
+  m.icons.forEach(function (c) {
+    assert.ok(ids.indexOf(c.id) > -1, c.id + ' 应铺出');
+    (c.children || []).forEach(function (k) {
+      assert.ok(ids.indexOf(k.id) > -1, k.id + ' 文件夹子图标应铺出');
+    });
+  });
+  assert.strictEqual(JSON.stringify(s).indexOf('wxfile://'), -1, '出厂配置不得带本机图片路径');
   assert.strictEqual(s.features.backup, undefined, '首次安装不应产生清理快照');
   assert.strictEqual(cleanup.isDone(s), false, '首次安装不跑数据层清理');
 });
 
-test('R2.5 sync：老设备升级后补 WorkBuddy 到桌面2，已有页不重排', function () {
+test('R2.5 sync：老设备升级后补齐其它桌面图标，已有页不重排', function () {
   resetStore();
   storage.saveState(v4State([
     pageModel.create([{ id: 'mine', type: 'app', name: '我的', link: '#小程序://x', demo: false }],
       { name: '我的桌面' })
   ], []));
   const s = storage.loadState();
-  assert.ok(s.pages.length >= 2, '应为桌面2 追加一页');
+  const m = manifest.load();
+  assert.ok(s.pages.length >= m.desktops.length, '应为配置里其它桌面追加页');
   assert.strictEqual(s.pages[0].name, '我的桌面', '已有页名称不得被覆盖');
-  const extra = s.pages.slice(1).map(function (p) {
-    return itemsOf(p).map(function (i) { return i.id; }).join(',');
-  }).join(',');
-  assert.ok(extra.indexOf('workbuddy') > -1, '新图标应出现在新增页');
+  m.desktops.slice(1).forEach(function (d, idx) {
+    const page = s.pages[idx + 1];
+    assert.ok(page, '桌面 ' + d.id + ' 应追加页');
+    const got = itemsOf(page).map(function (i) { return i.id; });
+    m.icons.filter(function (c) {
+      return c.placement.type === 'desktop' && c.placement.desktopId === d.id;
+    }).forEach(function (c) {
+      assert.ok(got.indexOf(c.id) > -1, c.id + ' 应出现在新增页');
+    });
+  });
 });
 
 // ---------- 手势滑动后长按守卫 ----------

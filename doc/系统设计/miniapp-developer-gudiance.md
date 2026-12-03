@@ -14,14 +14,15 @@
 | 隐藏一个系统功能 | 该行改为 `visible: false`（去掉 `desktop`/`dock`），老桌面已有那份会被一并删 |
 | 新增一个系统功能 | ① `system-features.js` 注册行为 ② 有页面则建页面并改 `app.json` ③ `desktop.init.js` 加一行 |
 | 新增一个设置面板按钮 | 写 `features/xxx.js` 的 `actions`，再在 `registry/features.js` 注册；**会改变按钮数，须先确认** |
-| 恢复出厂设置的入口 | `storage.resetToManifest()`，当前是**死代码，不开放给用户** |
+| 恢复出厂设置的入口 | 设置面板「重置」按钮 → `storage.resetToManifest()`，重建前自动留快照，可从「恢复」回退 |
 | 数据落在哪 | 权威 `home_state_v3`（version 4）；7 个旧 key 始终双写，`real_apps_v1` 恒为 `true` |
 | 唯一读取 / 初始化入口 | `src/services/storage.js` 的 `loadState()`，只在冷启动 / 页面重载 / 恢复备份后走 |
 | 交付铁律 | 每轮结束必须重新生成 `preview-qrcode.jpg` 并呈现；真机验收通过才提交 |
 
 **当前基线**（`f/timer`，HEAD `2f17335 finish refactor`；起点 tag `refactor-r-start`，完成 tag `refactor-r-done` 指向 `237dc17`）：
-25 个 JS 语法 OK、WXML/WXSS 平衡、`state.test.js` 72 PASS/1 SKIP、`geometry.test.js` 18 PASS、
-配置签名 `m6ocsak`（6 图标）、设置面板可见动作 2 个（备份 / 恢复）。**这些数值随迭代变化，以实跑为准。**
+JS 语法 OK、WXML/WXSS 平衡、`state.test.js` 80 PASS/1 SKIP、`geometry.test.js` 18 PASS（以实跑为准）。
+出厂配置已从手机布局转换（3 桌面 + 文章 + 文件夹 + Dock），设置面板可见动作 3 个（备份 / 恢复 / 重置），
+另有隐藏 action「导出」。**这些数值随迭代变化，以实跑为准。**
 
 ---
 
@@ -56,7 +57,7 @@ config/desktop.init.js     出厂基线数据（维护者唯一编辑的发布�
 |---|---|
 | `config/desktop.init.js` | **维护者唯一编辑**：桌面列表 + 图标清单（含系统图标显隐），随代码包发布 |
 | `model/manifest.js` | 配置校验 / 归一化 / 内容签名（FNV-1a）/ 生成 systemPolicy；失败返回 `{ok:false,error}` |
-| `services/desktop-init.js` | 初始化引擎 `full`（首次）/ `sync`（增量）/ `reset`（死代码），纯函数不碰 storage |
+| `services/desktop-init.js` | 初始化引擎 `full`（首次）/ `sync`（增量）/ `reset`（重置调用），纯函数不碰 storage |
 | `services/placeholder-cleanup.js` | 8 个历史 demo 占位图标的一次性清理（严格匹配 + 保护规则） |
 | `services/storage.js` | **唯一持久化 + 唯一初始化入口**；权威 key + 7 旧 key 双写；导出导入 / 自动快照 / reset |
 | `services/migrator.js` | 版本迁移链 v1→v2→v3→v4 + 系统图标归一化；不写死任何图标数据 |
@@ -120,7 +121,9 @@ storage.loadState()
 
 **升级语义（务必记住）**：sync 只补「配置里**新增**的 id」与「已有但 link/appid 都为空的图标」。
 改**已有行**的 name / link / desktop **不会推给老用户**；用户主动删掉的图标被 `appliedIds` 记住、不会补回。
-想全量覆盖是 `reset`（恢复出厂设置），当前不开放给用户。
+想全量覆盖用 `reset`（设置面板「重置」按钮，走 `storage.resetToManifest()`，重建前自动备份，可从「恢复」回退）。
+
+**自定义图标图片**：手机上设的 `wxfile://` 图片不会写进布局导出 JSON 的 state，而是随新版「导出」以 base64 写进顶层 `customIcons`。把手机布局转成出厂设置用 `tasklog/人工转换出厂工具/convert.py`（详见 `doc/系统设计/出厂设置转换说明.md`），工具会自动把图片落地到 `src/assets/icons/` 并改写配置的 `icon` 字段。
 
 ### 2.2 系统图标显隐（发布 / 隐藏已开发功能）
 

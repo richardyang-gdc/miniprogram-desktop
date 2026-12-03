@@ -33,6 +33,17 @@ const LEGACY_KEYS = {
   theme: 'home_theme_v1'
 };
 
+function pad2(n) {
+  return n < 10 ? '0' + n : String(n);
+}
+
+// 自动备份标签的完整时间前缀：YYYY-MM-DD HH:mm:ss
+function formatFullTime(ts) {
+  const d = new Date(ts);
+  return d.getFullYear() + '-' + pad2(d.getMonth() + 1) + '-' + pad2(d.getDate()) + ' ' +
+    pad2(d.getHours()) + ':' + pad2(d.getMinutes()) + ':' + pad2(d.getSeconds());
+}
+
 function get(key) {
   try { return wx.getStorageSync(key); } catch (e) { return ''; }
 }
@@ -274,12 +285,13 @@ function autoSnapshot(state, label) {
   const plain = Object.assign({}, state, { features: plainFeatures });
   const prev = (state.features && state.features.backup &&
     Array.isArray(state.features.backup.snapshots)) ? state.features.backup.snapshots : [];
+  const now = Date.now();
   state.features = state.features || {};
   state.features.backup = {
     snapshots: [{
-      id: 'auto_' + Date.now() + '_' + Math.random().toString(36).slice(2, 6),
-      time: Date.now(),
-      label: label || '操作前自动备份',
+      id: 'auto_' + now + '_' + Math.random().toString(36).slice(2, 6),
+      time: now,
+      label: formatFullTime(now) + ' ' + (label || '操作前自动备份'),
       text: exportState(plain)
     }].concat(prev).slice(0, 5)
   };
@@ -294,7 +306,7 @@ function resetToManifest(state) {
   const m = manifest.load();
   if (!m.ok) return null;
   const src = state || loadState();
-  autoSnapshot(src, '重建前自动备份');
+  autoSnapshot(src, '重置前自动备份');
   const next = desktopInit.apply(src, m, { mode: 'reset', signature: m.signature }).state;
   return saveState(next, { realAppsDone: true });
 }

@@ -100,7 +100,7 @@ function doRestore(page) {
     return;
   }
   wx.showActionSheet({
-    itemList: list.slice(0, ACTION_SHEET_LIMIT).map(function (s) { return s.label + ' 的布局'; }),
+    itemList: list.slice(0, ACTION_SHEET_LIMIT).map(function (s) { return s.label + '的布局'; }),
     success: function (res) {
       if (typeof res.tapIndex !== 'number') return;
       const entry = list[res.tapIndex];
@@ -136,6 +136,101 @@ function applyRestore(page, entry, currentList) {
   wx.showToast({ title: '已恢复备份', icon: 'success' });
 }
 
+/**
+ * 收集 state 里所有 wxfile:// 自定义图标路径（含文件夹子项与 Dock，去重）。
+ * 这些图片只存在本机 USER_DATA_PATH，必须随导出文件一起带走，否则换机/重置后丢失。
+ */
+function collectCustomIconPaths(state) {
+  const paths = [];
+  const seen = {};
+  function visit(item) {
+    if (!item || typeof item !== 'object') return;
+    const icon = typeof item.icon === 'string' ? item.icon : '';
+    if (icon.indexOf('wxfile://') === 0 && !seen[icon]) {
+      seen[icon] = true;
+      paths.push(icon);
+    }
+    if (Array.isArray(item.children)) item.children.forEach(visit);
+  }
+  if (state && Array.isArray(state.pages)) {
+    state.pages.forEach(function (p) {
+      if (p && Array.isArray(p.items)) p.items.forEach(visit);
+    });
+  }
+  if (state && Array.isArray(state.dock)) state.dock.forEach(visit);
+  return paths;
+}
+
+// 把这些本机图片读成 base64；单张失败（文件已失效）只跳过，不阻断导出
+function readCustomIcons(state) {
+  const assets = {};
+  const fm = typeof wx !== 'undefined' && wx.getFileSystemManager ? wx.getFileSystemManager() : null;
+  if (!fm || typeof fm.readFileSync !== 'function') return assets;
+  collectCustomIconPaths(state).forEach(function (p) {
+    try {
+      const data = fm.readFileSync(p, 'base64');
+      if (typeof data === 'string' && data.length) assets[p] = data;
+    } catch (e) {
+      // 图片已失效（清理缓存等），跳过
+    }
+  });
+  return assets;
+}
+
+/**
+ * 导出完整桌面为本地文件（纯函数部分，便于测试）。
+ * 与快照同规则：排除 features.backup 自身，避免备份快照互相嵌套导致文件膨胀；
+ * 桌面名称、页 key、Dock、文件夹 children、图标 link/appid/style 全部原样保留。
+ * assets（可选）：{ wxfile路径: base64 }，写入顶层 customIcons，供人工转换工具还原为项目内图标。
+ * 旧版 importState 只读取 payload.state，会自然忽略 customIcons，完全兼容。
+ */
+function buildExportText(state, assets) {
+  const payload = JSON.parse(snapshotText(state));
+  if (assets && Object.keys(assets).length) payload.customIcons = assets;
+  return JSON.stringify(payload);
+}
+
+// 设置面板最后一行「导出」：同步写本地文件后，在点击调用栈内转发到聊天/文件传输助手。
+function doExport(page) {
+  if (typeof wx.shareFileMessage !== 'function') {
+    wx.showModal({ title: '暂不支持', content: '当前微信版本不支持转发文件，请升级微信后重试。', showCancel: false });
+    return;
+  }
+  const dir = wx.env && wx.env.USER_DATA_PATH;
+  if (!dir) {
+    wx.showModal({ title: '导出失败', content: '无法获取本地文件目录，请重试。', showCancel: false });
+    return;
+  }
+  const state = page && page._state ? page._state : storage.loadState();
+  const assets = readCustomIcons(state);
+  const text = buildExportText(state, assets);
+  const fileName = 'desktop-layout-backup.json';
+  const filePath = dir + '/' + fileName;
+  try {
+    wx.getFileSystemManager().writeFileSync(filePath, text, 'utf8');
+  } catch (e) {
+    wx.showModal({
+      title: '导出失败',
+      content: '写入本地文件失败：' + ((e && e.message) || '未知错误'),
+      showCancel: false
+    });
+    return;
+  }
+  wx.shareFileMessage({
+    filePath: filePath,
+    fileName: fileName,
+    success: function () {
+      const n = Object.keys(assets).length;
+      wx.showToast({ title: n ? '已导出（含' + n + '张图标）' : '已导出到聊天', icon: 'success' });
+    },
+    fail: function (err) {
+      const msg = (err && err.errMsg) || '';
+      if (msg.indexOf('cancel') > -1) return; // 用户取消选择聊天，静默
+      wx.showModal({ title: '导出提示', content: '文件已生成，但转发未成功，请重试。', showCancel: false });
+    }
+  });
+}
+
 const actions = [
   {
     id: 'backupSave',
@@ -154,6 +249,13 @@ const actions = [
     run: function (page) {
       if (page && typeof page.resetLayout === 'function') page.resetLayout();
     }
+  },
+  {
+    // 导出完整桌面：设置面板最下方独立一行触发；hidden 使其不占用「备份恢复」行的 chip 位
+    id: 'exportLayout',
+    title: '导出',
+    hidden: true,
+    run: function (page) { doExport(page); }
   }
 ];
 
@@ -175,5 +277,7 @@ module.exports = {
   MAX_SNAPSHOTS: MAX_SNAPSHOTS,
   normalize: normalize,
   addSnapshot: addSnapshot,
-  backupState: backupState
+  backupState: backupState,
+  buildExportText: buildExportText,
+  collectCustomIconPaths: collectCustomIconPaths
 };

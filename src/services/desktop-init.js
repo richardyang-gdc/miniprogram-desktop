@@ -55,8 +55,38 @@ function makeSystem(cfg) {
   return appItem.sync(appItem.fromLegacy(item));
 }
 
+function makeArticle(cfg) {
+  return appItem.create('article', {
+    id: cfg.id,
+    name: cfg.name,
+    url: cfg.url,
+    icon: cfg.icon,
+    glyph: cfg.glyph,
+    from: cfg.from,
+    to: cfg.to,
+    demo: false
+  });
+}
+
+function makeFolder(cfg) {
+  const children = (cfg.children || []).map(makeItem).filter(Boolean);
+  return appItem.create('folder', { id: cfg.id, name: cfg.name, children: children });
+}
+
 function makeItem(cfg) {
-  return cfg.kind === 'system' ? makeSystem(cfg) : makeMiniapp(cfg);
+  if (cfg.kind === 'system') return makeSystem(cfg);
+  if (cfg.kind === 'article') return makeArticle(cfg);
+  if (cfg.kind === 'folder') return makeFolder(cfg);
+  return makeMiniapp(cfg);
+}
+
+// 配置签名需要覆盖文件夹子图标，避免用户删掉子图标后下次升级被补回
+function allIds(cfg) {
+  const ids = [cfg.id];
+  if (Array.isArray(cfg.children)) {
+    cfg.children.forEach(function (c) { ids.push.apply(ids, allIds(c)); });
+  }
+  return ids;
 }
 
 // ---------- 位置查找 ----------
@@ -104,6 +134,18 @@ function placeItem(state, m, cfg) {
   return true;
 }
 
+// 给「已存在的文件夹」补子图标；existing 由 collect 生成，补完顺手登记避免重复
+function placeChild(cfg, existing) {
+  const parent = existing && existing[cfg.placement.parentId];
+  if (!parent || parent.kind !== 'folder' || !Array.isArray(parent.children)) return false;
+  const item = makeItem(cfg);
+  if (!item) return false;
+  parent.children.push(item);
+  if (isPlain(parent.data)) parent.data.children = parent.children;
+  existing[item.id] = item;
+  return true;
+}
+
 // 收集桌面上全部图标 id → 对象（含文件夹 children 与 Dock）
 function collect(state) {
   const map = {};
@@ -148,14 +190,17 @@ function syncMissing(state, m, prevApplied) {
     if (!cur) {
       // appliedIds 防补回：用户主动删掉的图标不再自动加回来
       if (prevApplied.indexOf(cfg.id) > -1) return;
-      if (placeItem(state, m, cfg)) {
+      const ok = cfg.placement.type === 'child'
+        ? placeChild(cfg, existing)
+        : placeItem(state, m, cfg);
+      if (ok) {
         added.push(cfg.id);
         changed = true;
       }
       return;
     }
 
-    // 已存在：只补「链接为空且 appid 为空」的占位小程序，不动名称/位置/图标
+    // 已存在：只补空链接 / 空文章地址 / 文件夹缺失子图标，不动名称/位置/样式
     if (cfg.kind === 'miniapp') {
       const link = (cur.link || '').trim();
       const appid = (cur.appid || '').trim();
@@ -170,6 +215,22 @@ function syncMissing(state, m, prevApplied) {
         cur.data.demo = false;
         changed = true;
       }
+    } else if (cfg.kind === 'article') {
+      const url = (cur.url || (cur.data && cur.data.url) || '').trim();
+      if (!url && cfg.url) {
+        cur.url = cfg.url;
+        if (!isPlain(cur.data)) cur.data = {};
+        cur.data.url = cfg.url;
+        changed = true;
+      }
+    } else if (cfg.kind === 'folder' && Array.isArray(cfg.children)) {
+      cfg.children.forEach(function (child) {
+        if (existing[child.id] || prevApplied.indexOf(child.id) > -1) return;
+        if (placeChild(child, existing)) {
+          added.push(child.id);
+          changed = true;
+        }
+      });
     }
   });
 
@@ -198,7 +259,8 @@ function apply(state, m, opts) {
   let added = [];
   if (mode === 'full' || mode === 'reset') {
     changed = buildFull(state, m);
-    added = m.icons.map(function (c) { return c.id; });
+    added = [];
+    m.icons.forEach(function (c) { added.push.apply(added, allIds(c)); });
   } else {
     const r = syncMissing(state, m, prevApplied);
     changed = r.changed;

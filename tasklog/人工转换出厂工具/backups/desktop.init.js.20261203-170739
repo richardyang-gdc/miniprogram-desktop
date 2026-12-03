@@ -1,0 +1,73 @@
+/**
+ * 出厂基线配置（维护者唯一需要编辑的文件）
+ *
+ * 随代码包发布：上传新版本后，用户首次冷启动会按本文件自动初始化桌面。
+ * 只放数据、不写逻辑；一行一个图标，复制一行改几个字即可批量加图标。
+ * 本版由 2026-12-03 手机导出的 desktop-layout-backup.json 转换而来：
+ * 保留 3 个桌面名称、文件夹结构与 Dock；剔除假 AppID/空链接/本地图片路径的无效图标。
+ *
+ * ── 桌面 ────────────────────────────────────────────────────────────
+ * desktops: [{ id, name }]，id 为桌面ID（1,2,3…），name 是新装时的桌面名称。
+ *   注意：name 只作用于「首次安装 / 清缓存」；老用户升级后名称一律不覆盖。
+ *
+ * ── 图标（icons 数组，每行一个）────────────────────────────────────
+ * 必填：id / kind / name / 归属三选一
+ *   kind: 'miniapp' 普通小程序 | 'system' 已注册系统功能
+ *       | 'article' 公众号文章（需 url） | 'folder' 文件夹（需 children）
+ *   归属三选一（必须且只能写一个）：
+ *     desktop: N   放到桌面ID = N
+ *     dock: true   放到 Dock
+ *     visible: false  不发布显示（仅系统图标可用；老桌面已有的那份会一并删除）
+ *
+ * miniapp 可选：link（短链，优先）/ appid（兜底）/ icon / glyph / from / to
+ *   必须有 link 或 appid；禁止写 demo 字段（出厂图标一律有效，杜绝空链接）。
+ * article 必填：url（微信官方接口打开，基础库 3.4.8+）；可选 glyph/from/to/icon。
+ * folder 必填：children 数组；子元素用 id/kind/name + link 或 url，不写归属（位置随父文件夹）。
+ *   子图标只允许 miniapp / article / folder，不放 system；id 与 name 仍需全局唯一。
+ * system 必填：name（覆盖注册表显示名）；icon/glyph/颜色由注册表提供，不必写。
+ *   system 默认 desktop: 1；settings 例外：固定 dock:true、永不隐藏、原位保留。
+ *   id 必须是 src/registry/system-features.js 里已注册的功能，不能凭空新增。
+ *
+ * ── 升级语义 ────────────────────────────────────────────────────────
+ * 首次安装 / 清缓存：full 全量按本文件建桌面与图标。
+ * 发版（本文件内容变化）：sync 增量——只补新增 id、空链接、空文章地址与文件夹缺失子图标，
+ *   不移动已有图标、不改桌面名称、不覆盖用户手填链接、不把用户删掉的补回来。
+ */
+module.exports = {
+  desktops: [
+    { id: 1, name: '常用' },
+    { id: 2, name: '工具' },
+    { id: 3, name: '文章' }
+  ],
+
+  icons: [
+    // ── 桌面1 常用 ──
+    { id: 'timer', kind: 'system', name: '极简定时', desktop: 1 },
+    { id: 'app_1796201608271', kind: 'miniapp', name: '腾讯文档', desktop: 1, link: '#小程序://腾讯文档/d9H9xhdlPgkYuVD', glyph: '腾', from: '#AACBE2', to: '#76A5C9' },
+    { id: 'app_1796196961916', kind: 'article', name: '仰静理', desktop: 1, url: 'https://mp.weixin.qq.com/s/lStYZjsuJIEa5tyawiMlHw', glyph: '号', from: '#A9C6B4', to: '#779F85' },
+    { id: 'app_1796081701101', kind: 'miniapp', name: '跑步记录助手', desktop: 1, link: '#小程序://跑步记录助手/rvBnXfXAgiZM8rg', glyph: '跑', from: '#A9C6B4', to: '#779F85' },
+    { id: 'app_1796197125518', kind: 'article', name: '坐忘推广', desktop: 1, url: 'https://mp.weixin.qq.com/s/DYLjYthB6XFCsIshCWx5lA', glyph: '文', from: '#A6BBD0', to: '#718FA8' },
+    { id: 'app_1796198037876', kind: 'article', name: 'Buffet', desktop: 1, url: 'https://mp.weixin.qq.com/s/MxCV1OLFLUeHR5BhMYJDUA', glyph: '文', from: '#A6BBD0', to: '#718FA8' },
+    { id: 'app_1796242163536', kind: 'miniapp', name: '腾讯药箱', desktop: 1, link: '#小程序://腾讯健康药箱/n0g11Cv4yqAgAOk', glyph: '药', from: '#ADBFBC', to: '#7C9A95' },
+    { id: 'app_1796242785426', kind: 'miniapp', name: '吃药打卡', desktop: 1, link: '#小程序://按时吃药/B4AGeY6HYzpvc1n', glyph: '药', from: '#C2C6C9', to: '#949A9F' },
+    { id: 'app_1796256054790', kind: 'article', name: '音乐', desktop: 1, url: 'https://mp.weixin.qq.com/s/lStYZjsuJIEa5tyawiMlHw', glyph: '文', from: '#A6BBD0', to: '#718FA8' },
+    { id: 'app_1796256154889', kind: 'article', name: '钢琴', desktop: 1, url: 'https://mp.weixin.qq.com/s/VQ0GJ2fmomd5GFlYF_mhjQ', glyph: '文', from: '#A6BBD0', to: '#718FA8' },
+    { id: 'app_1796256425389', kind: 'article', name: '人间词话', desktop: 1, url: 'https://weread.qq.com/web/reader/97f32cc05c6d4f97f65e89cke4d32d5015e4da3b7fbb1fa?code=021byv1w3hzpf83S3b2w3I95d00byv1u&state=ok_userinfo%23wechat_redirect', glyph: '文', from: '#A6BBD0', to: '#718FA8' },
+    { id: 'wedevhelper', kind: 'miniapp', name: '微信开发者助手', desktop: 1, link: '#小程序://开发者助手/xufQM4uBxlsyzfx', glyph: '助', from: '#ADBFBC', to: '#7C9A95' },
+
+    // ── 桌面2 工具 ──
+    { id: 'folder_1796126426329', kind: 'folder', name: '常用工具', desktop: 2, children: [
+      { id: 'music', kind: 'miniapp', name: '网易云音乐', link: '#小程序://网易云音乐听歌/OmQUwB4mHH166eH', appid: 'wx32431e4d2e38cc7b', glyph: '云', from: '#EE6B72', to: '#C62F3C' }
+    ] },
+    { id: 'app_1796280487038', kind: 'miniapp', name: '程序员收纳盒', desktop: 2, link: '#小程序://程序收纳盒/5SLHeGuI7w82szh', glyph: '应', from: '#A9C6B4', to: '#779F85' },
+
+    // ── 桌面3 文章 ──
+    { id: 'app_1796279102692', kind: 'article', name: '潜规则', desktop: 3, url: 'https://mp.weixin.qq.com/s/_kKrIOTVTgrV6TT8Mf8MiQ', glyph: '文', from: '#A6BBD0', to: '#718FA8' },
+
+    // ── Dock ──
+    { id: 'settings', kind: 'system', name: '设置', dock: true },
+    { id: 'app_1796054155636', kind: 'miniapp', name: '智惠充电', dock: true, link: '#小程序://智惠充电/lqyuuoqaEpss9tH', glyph: '电', from: '#E2B1B6', to: '#C27C84' },
+    { id: 'app_1796053291095', kind: 'miniapp', name: '坐忘境', dock: true, link: '#小程序://坐忘境/YHKI5KYgxcFBhbH', glyph: '坐', from: '#C2C6C9', to: '#949A9F' },
+    { id: 'qqmusic', kind: 'miniapp', name: 'QQ音乐', dock: true, link: '#小程序://QQ音乐/yAL3uh9Z4NUxI2d', icon: '/assets/icons/custom_qqmusic.png', glyph: '应', from: '#E2B1B6', to: '#C27C84' }
+  ]
+};

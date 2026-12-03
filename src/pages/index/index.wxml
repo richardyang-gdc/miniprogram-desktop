@@ -624,6 +624,14 @@
           </view>
         </view>
       </view>
+      <view class="setting-row">
+        <text class="setting-row-label">导出布局：</text>
+        <view class="setting-options">
+          <view class="setting-chip" hover-class="setting-chip-hover" catchtap="onExportLayout">
+            <text class="setting-chip-name">导出</text>
+          </view>
+        </view>
+      </view>
     </view>
   </view>
 </view>
