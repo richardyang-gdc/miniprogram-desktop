@@ -18,7 +18,6 @@ const pageModel = require('../model/page.js');
 const migrator = require('../services/migrator.js');
 const manifest = require('../model/manifest.js');
 const desktopInit = require('./desktop-init.js');
-const { defaultLayout, DOCK_IDS } = require('../utils/apps.js');
 
 const STATE_KEY = 'home_state_v3';
 /** 结构版本：v4 起 pages 为 [{ id, name, items }] */
@@ -61,10 +60,10 @@ function readLegacyRaw() {
   return {
     version: 1,
     pages: Array.isArray(rawPages) ? rawPages : [],
-    // 两个 key 都缺失代表首次安装：用默认清单（与原 loadLayout 行为一致）
-    legacyLayout: Array.isArray(rawLayout) ? rawLayout : defaultLayout(),
+    // 两个 key 都缺失代表首次安装：无旧数据，由出厂配置 full 全量铺桌面
+    legacyLayout: Array.isArray(rawLayout) ? rawLayout : [],
     dock: Array.isArray(rawDockItems) ? rawDockItems.filter(function (it) { return it && it.id; }).slice(0, 4) : [],
-    legacyDockIds: Array.isArray(rawDockIds) ? rawDockIds : DOCK_IDS.slice(),
+    legacyDockIds: Array.isArray(rawDockIds) ? rawDockIds : [],
     recent: Array.isArray(rawRecent) ? rawRecent.filter(function (r) { return r && r.id; }).slice(0, 20) : [],
     settings: { theme: rawTheme === 'light' ? 'light' : 'dark' },
     features: {},
@@ -246,6 +245,42 @@ function importState(text, currentState) {
   return { ok: true, state: saved };
 }
 
+/**
+ * 操作前自动留一份快照（写进 state.features.backup，用户可在设置→恢复里一键还原）。
+ * 不 require features/backup.js：该模块依赖 storage，会形成循环依赖。
+ * 快照文本排除 backup 自身，避免嵌套膨胀（与 backup.js 的 snapshotText 同规则）。
+ */
+function autoSnapshot(state, label) {
+  const plainFeatures = Object.assign({}, state.features || {});
+  delete plainFeatures.backup;
+  const plain = Object.assign({}, state, { features: plainFeatures });
+  const prev = (state.features && state.features.backup &&
+    Array.isArray(state.features.backup.snapshots)) ? state.features.backup.snapshots : [];
+  state.features = state.features || {};
+  state.features.backup = {
+    snapshots: [{
+      id: 'auto_' + Date.now() + '_' + Math.random().toString(36).slice(2, 6),
+      time: Date.now(),
+      label: label || '操作前自动备份',
+      text: exportState(plain)
+    }].concat(prev).slice(0, 5)
+  };
+}
+
+/**
+ * 手动「恢复默认布局」入口：按出厂配置全量重建桌面（reset 模式）。
+ * 重建前自动留一份快照；配置校验失败时返回 null，不改动任何数据。
+ * 旧 key 双写仍由 saveState 统一完成。
+ */
+function resetToManifest(state) {
+  const m = manifest.load();
+  if (!m.ok) return null;
+  const src = state || loadState();
+  autoSnapshot(src, '重建前自动备份');
+  const next = desktopInit.apply(src, m, { mode: 'reset', signature: m.signature }).state;
+  return saveState(next, { realAppsDone: true });
+}
+
 function countItems(state) {
   let n = 0;
   (state.pages || []).forEach(function (page) { n += pageModel.itemsOf(page).length; });
@@ -260,6 +295,7 @@ module.exports = {
   saveState: saveState,
   exportState: exportState,
   importState: importState,
+  resetToManifest: resetToManifest,
   countItems: countItems,
   defaultState: defaultState
 };

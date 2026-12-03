@@ -2,18 +2,8 @@ const {
   HOME_PAGE_SIZE,
   chunk,
   flatten,
-  defaultPages,
-  // @deprecated 阶段一起：以下函数保留供页面纯计算使用，持久化统一走 services/storage.js
-  loadPages,
-  savePages,
-  loadDock,
-  saveDock,
-  loadDockItems,
-  saveDockItems,
   detachItem,
-  normalizeSettings,
-  loadRecent,
-  touchRecent
+  loadRecent
 } = require('../../utils/apps.js');
 
 const storage = require('../../services/storage.js');
@@ -774,8 +764,16 @@ Page({
       content: '将清空删除、分组与多桌面记录，恢复初始图标。确定吗？',
       success(res) {
         if (res.confirm) {
+          // R2：不再依赖 apps.js 的默认清单，改由出厂配置 reset 全量重建；
+          // storage.resetToManifest 会在重建前自动留一份备份快照。
+          const state = that._state || storage.loadState();
+          const saved = storage.resetToManifest(state);
+          if (!saved) {
+            wx.showToast({ title: '出厂配置有误，已取消', icon: 'none' });
+            return;
+          }
           that.setData({ editing: false, folderEditing: false });
-          that.applyLayout(defaultPages(), { current: 0 });
+          that.reloadFromStorage();
         }
       }
     });

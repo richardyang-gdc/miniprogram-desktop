@@ -1,25 +1,17 @@
 /**
  * 版本化迁移（纯函数，不读写 storage）
  *
- * 阶段一：把 apps.js 的 upgradeRealApps / normalizeSystemApps / normalizeSettings
- * 以及 index.js onLoad 中的 Dock 迁移改写为纯函数迁移链。
- * 规则逐条原样保留；函数只接收数据、返回新 state，落盘由 services/storage.js 负责。
+ * 阶段一：把旧版系统图标归一化与 index.js onLoad 中的 Dock 迁移改写为纯函数
+ * 迁移链；规则逐条原样保留（normalizeSystemApps 仅用于老数据 settings 字段归一）。
+ * R2：一次性「真实小程序升级」逻辑已删除（旧版写死的链接清单与补图标步骤）——
+ * 有效链接与初始图标统一由 config/desktop.init.js + services/desktop-init.js 提供，
+ * 这里只负责把老数据结构升级到 v4，不再写入任何图标数据。
+ * 函数只接收数据、返回新 state，落盘由 services/storage.js 负责。
  */
 
-const { APPS, HOME_PAGE_SIZE } = require('../utils/apps.js');
+const { HOME_PAGE_SIZE } = require('../utils/apps.js');
 const systemFeatures = require('../registry/system-features.js');
 const pageModel = require('../model/page.js');
-
-const REAL_APPS = {
-  qqmusic: {
-    name: 'QQ音乐', link: '#小程序://QQ音乐/yAL3uh9Z4NUxI2d',
-    icon: '/assets/icons/qqmusic.png', glyph: 'Q', from: '#5CC99A', to: '#2E9E6B', demo: false
-  },
-  music: {
-    name: '网易云音乐', link: '#小程序://网易云音乐听歌/OmQUwB4mHH166eH',
-    appid: 'wx32431e4d2e38cc7b', glyph: '云', from: '#EE6B72', to: '#C62F3C', demo: false
-  }
-};
 
 function clone(value) {
   return value == null ? value : JSON.parse(JSON.stringify(value));
@@ -65,27 +57,6 @@ function normalizeSystemApps(pages) {
   return pages;
 }
 
-// 一次性升级：把旧布局里的示例音乐图标换成真实配置，并补上 QQ 音乐。
-// realAppsDone 为旧 key real_apps_v1 的值（由 storage 读取传入）；返回 { pages, done }。
-function upgradeRealApps(pages, realAppsDone) {
-  if (realAppsDone) return { pages: pages, done: true };
-  const next = clone(pages || []);
-  if (!next.length) next.push([]);
-  let hasQQ = false;
-  next.forEach(function (page) {
-    page.forEach(function (item) {
-      if (item.id === 'qqmusic') hasQQ = true;
-      const real = REAL_APPS[item.id];
-      if (real) Object.assign(item, real);
-    });
-  });
-  if (!hasQQ) {
-    if (next[0].length >= HOME_PAGE_SIZE) next.unshift([]);
-    next[0].unshift(Object.assign({ id: 'qqmusic', type: 'app' }, REAL_APPS.qqmusic));
-  }
-  return { pages: next, done: true };
-}
-
 // 从桌面（含文件夹内）摘除指定图标；空文件夹/空页一并清理。返回 { pages, removed }。
 function detachItem(pages, id) {
   let removed = null;
@@ -129,12 +100,13 @@ function v1to2(raw) {
   if (!pages.length || !pages.every(Array.isArray)) {
     pages = chunk(clone(raw.legacyLayout || []), HOME_PAGE_SIZE);
   }
-  const upgraded = upgradeRealApps(pages, raw.realAppsDone);
-  pages = normalizeSystemApps(upgraded.pages);
+  // R2：真实链接与初始图标已由出厂配置 / R1 引擎接管，这里只做结构升级与字段归一。
+  // realAppsDone 仍透传，供 v2to3 与旧 key 双写判断使用。
+  pages = normalizeSystemApps(pages);
   return {
     version: 2,
     pages: pages,
-    realAppsDone: upgraded.done,
+    realAppsDone: raw.realAppsDone === true,
     dock: clone(raw.dock || []),
     recent: clone(raw.recent || []),
     settings: Object.assign({ theme: 'dark' }, clone(raw.settings || {})),
@@ -226,7 +198,6 @@ module.exports = {
   STEPS: STEPS,
   migrate: migrate,
   normalizeSystemApps: normalizeSystemApps,
-  upgradeRealApps: upgradeRealApps,
   normalizeSettings: normalizeSettings,
   detachItem: detachItem,
   chunk: chunk,

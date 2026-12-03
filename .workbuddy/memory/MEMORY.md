@@ -26,14 +26,17 @@
 
 ## 当前进度（换会话前必看）
 
-- 分支 `f/timer`，最后一次提交 `d69b957 add timer feature`；**工作区有未提交改动**（桌面名称 state v4）。
-- 2026-12-03：桌面名称（pages 对象化 + v4 迁移）已实现、本地校验通过，**等真机验收通过后才提交**。
-- 验收细项与累积待验清单见 `doc/定时器/验收记录.md`；每日进展见 `.workbuddy/memory/<日期>.md`。
+- 分支 `f/timer`；R1 已提交 `267b605 refactor: 出厂基线配置化（R1）`（真机验收通过），起点 tag `refactor-r-start`。
+- 2026-12-03：R2「清理无效图标与过期代码」进行中，**等真机验收通过才提交**。
+- 验收细项与累积待验清单见 `doc/系统重构/验收记录.md`；每日进展见 `.workbuddy/memory/<日期>.md`。
 
 ## 关键事实
 
 - AppID：`wx0163d972713c9274`；原生小程序，无云开发。
 - 跳转优先短链 `shortLink`，AppID 兜底；用户取消跳转静默。
 - Dock 与桌面图标互斥归属；设置图标全局唯一且不可删；名称全局唯一。
-- 配置导入导出：写入小程序私有目录固定文件 `manager-config.json`（每次覆盖），导入读同一文件，**不走剪贴板**（微信会强制弹系统提示，无法关闭）；仅同设备同小程序可恢复，不能跨设备。
+- 出厂基线：维护者唯一编辑 `src/config/desktop.init.js`（.js 模块导出纯数据，一行一个图标）；可配桌面ID、普通/系统图标、系统图标显隐（`visible:false` 连老桌面已有那份一并删）；**系统功能图标默认 `desktop: 1`**，settings 例外固定 `dock:true`、永不隐藏且原位保留。归属三选一 `desktop:N`/`dock:true`/`visible:false` 必须且只能写一个，name 必填，未注册系统 id 会被拦下，校验失败零副作用不白屏。新增普通图标只需改此文件+上传；改已有行的名称/链接/归属不会推给老用户；仅用 appid 兜底需加 `app.json` 白名单；新系统功能须先在 `registry/system-features.js` 注册。
+- 初始化唯一入口 `storage.loadState()`：首次安装 full 全量铺桌面；发版配置签名变化走 sync 增量（只补新增 id 与空链接，不覆盖手填、不移动图标、appliedIds 防补回）；签名一致跳过。系统图标显隐由 policy 每次归一化，不依赖 sync。
+- 备份恢复：快照存 `state.features.backup.snapshots`（最多 5 条），设置面板「备份/恢复」两个入口；恢复走 `storage.importState` 并提升出厂签名；**不走剪贴板**（微信强制系统提示无法关闭）。`manager-config.json` 旧入口已于 2026-12-02 删除，勿再引用。
+- R2 清理后：`utils/apps.js` 只留 `HOME_PAGE_SIZE/chunk/flatten/detachItem/loadRecent`；`migrator.js` 不再写死链接清单；`app.json` 白名单只留配置里真实兜底 AppID；`resetLayout()` 死代码改调 `storage.resetToManifest()`（重建前自动留快照）。**旧 storage key 双写全部保留**，含 `real_apps_v1` 继续写 true，删了回退旧版会重复补图标。
 - 重构 tag：`refactor-s0-ready`（P0 完成，工作区干净）。

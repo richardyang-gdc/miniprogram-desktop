@@ -158,7 +158,12 @@ test('迁移链完整执行：v1→v2→v3→v4，Dock 从旧 id 列表迁移且
   const legacy = {
     version: 1,
     pages: [],
-    legacyLayout: require('../src/utils/apps.js').defaultLayout(),
+    legacyLayout: [
+      { id: 'qqmusic', type: 'app', name: 'QQ音乐', link: '#小程序://QQ音乐/x', demo: false },
+      { id: 'music', type: 'app', name: '网易云音乐', link: '#小程序://网易云音乐/y', demo: false },
+      { id: 'ledger', type: 'app', name: '记账本', appid: 'wx0000000000000004', demo: true },
+      { id: 'settings', type: 'app', name: '设置', system: true }
+    ],
     dock: [],
     legacyDockIds: ['qqmusic', 'music', 'ledger', 'settings'],
     recent: [],
@@ -265,8 +270,12 @@ const kinds = require('../src/registry/item-kinds.js');
 const launcher = require('../src/services/launcher.js');
 const features = require('../src/registry/features.js');
 
-test('阶段二：默认 APPS 全量 fromLegacy→sync→toLegacy 往返无损', function () {
-  const apps = require('../src/utils/apps.js').defaultLayout();
+test('阶段二：图标 fromLegacy→sync→toLegacy 往返无损（样本内联，不依赖默认清单）', function () {
+  const apps = [
+    { id: 'a', type: 'app', name: '便签', link: '#小程序://便签/x', appid: 'wx1', glyph: '签', from: '#A', to: '#B', demo: false },
+    { id: 'b', type: 'app', name: '网易云音乐', link: '#小程序://网易云音乐/y', appid: 'wx2', glyph: '云', from: '#C', to: '#D', demo: false },
+    { id: 'c', type: 'app', name: '占位', appid: 'wx0000000000000004', glyph: '占', from: '#E', to: '#F', demo: true }
+  ];
   apps.forEach(function (raw) {
     const original = JSON.parse(JSON.stringify(raw));
     const roundTrip = appItem.toLegacy(appItem.sync(appItem.fromLegacy(raw)));
@@ -1126,6 +1135,99 @@ test('R1 配置校验失败零副作用：policy 为空时引擎不启动、migr
   assert.strictEqual(out.changed, false);
   assert.strictEqual(out.state, state, '校验失败不应改动 state');
   assert.strictEqual(state.features['desktop-init'], undefined);
+});
+
+// ---------- R2：清理无效图标与过期代码 ----------
+
+test('R2 清理：apps.js 不再持有默认清单、占位图标与持久化函数', function () {
+  const apps = require('../src/utils/apps.js');
+  ['APPS', 'DOCK_IDS', 'REAL_APPS', 'REAL_APPS_KEY', 'defaultLayout', 'defaultPages',
+    'loadLayout', 'saveLayout', 'loadPages', 'savePages', 'loadDock', 'saveDock',
+    'loadDockItems', 'saveDockItems', 'normalizeSettings', 'normalizeSystemApps',
+    'upgradeRealApps', 'touchRecent', 'recentApps', 'collectApps', 'collectAll',
+    'dockApps'].forEach(function (k) {
+    assert.strictEqual(apps[k], undefined, '不应再导出 ' + k);
+  });
+  // 页面 / drag 仍在使用的纯计算函数必须保留，避免删断依赖
+  ['HOME_PAGE_SIZE', 'chunk', 'flatten', 'detachItem', 'loadRecent'].forEach(function (k) {
+    assert.ok(apps[k] !== undefined, '应保留 ' + k);
+  });
+});
+
+test('R2 清理：migrator 与页面不再引用已删除的占位/升级符号', function () {
+  const fs = require('fs');
+  const path = require('path');
+  const mig = fs.readFileSync(path.join(__dirname, '../src/services/migrator.js'), 'utf8');
+  assert.strictEqual(mig.indexOf('REAL_APPS'), -1, 'migrator 不应再写死真实链接清单');
+  assert.strictEqual(mig.indexOf('upgradeRealApps'), -1, 'migrator 不应再执行一次性升级');
+  const idx = fs.readFileSync(path.join(__dirname, '../src/pages/index/index.js'), 'utf8');
+  const head = idx.slice(0, idx.indexOf("const storage = require"));
+  ['defaultPages', 'loadPages', 'savePages', 'loadDockItems', 'saveDockItems',
+    'normalizeSettings', 'loadDock', 'saveDock'].forEach(function (k) {
+    assert.strictEqual(head.indexOf(k), -1, '页面 require 不应再引入 ' + k);
+  });
+});
+
+test('R2 清理：app.json 只保留配置里真实使用的兜底 AppID', function () {
+  const cfg = require('../src/app.json');
+  const list = cfg.navigateToMiniProgramAppIdList || [];
+  assert.ok(list.length > 0, '白名单不应为空');
+  list.forEach(function (id) {
+    assert.ok(!/^wx0{8,}/.test(id), '不应保留占位 AppID: ' + id);
+  });
+  assert.ok(list.indexOf('wx32431e4d2e38cc7b') > -1, '配置里 music 的真实兜底 AppID 应保留');
+});
+
+test('R2 首次安装：无旧 key 时仍按出厂配置铺桌面，且无占位图标', function () {
+  resetStore();
+  const s = storage.loadState();
+  const all = [];
+  s.pages.forEach(function (p) { itemsOf(p).forEach(function (i) { all.push(i.id); }); });
+  s.dock.forEach(function (i) { all.push(i.id); });
+  ['read', 'video', 'ledger', 'note', 'calendar', 'calc', 'weather', 'album'].forEach(function (id) {
+    assert.strictEqual(all.indexOf(id), -1, '占位图标不应出现: ' + id);
+  });
+  assert.ok(all.indexOf('qqmusic') > -1 && all.indexOf('music') > -1, '配置的真实链接图标应铺好');
+  assert.ok(all.indexOf('settings') > -1, '设置图标必须存在');
+});
+
+test('R2 迁移链：v1 空数据不再由迁移链写死插入 qqmusic', function () {
+  const out = migrator.migrate({
+    version: 1, pages: [], legacyLayout: [], dock: [], legacyDockIds: [],
+    recent: [], settings: { theme: 'dark' }, features: {}, realAppsDone: false
+  });
+  const ids = [];
+  out.pages.forEach(function (p) { itemsOf(p).forEach(function (i) { ids.push(i.id); }); });
+  out.dock.forEach(function (i) { ids.push(i.id); });
+  assert.strictEqual(ids.indexOf('qqmusic'), -1, '初始图标交由出厂配置，迁移链不再写入');
+  assert.ok(ids.indexOf('settings') > -1, '系统图标归一化仍生效');
+});
+
+test('R2 resetToManifest：按配置重建桌面，并在重建前自动留一份备份快照', function () {
+  resetStore();
+  const first = storage.loadState();
+  first.pages[0].name = '被改过的名字';
+  first.pages[0].items.push({ id: 'custom', type: 'app', name: '我加的', link: '#小程序://x', demo: false });
+  storage.saveState(first);
+  const saved = storage.resetToManifest(first);
+  assert.ok(saved, '配置合法时应返回落盘结果');
+  assert.notStrictEqual(saved.pages[0].name, '被改过的名字', 'reset 应按配置重建页面名称');
+  const list = saved.features && saved.features.backup && saved.features.backup.snapshots;
+  assert.ok(Array.isArray(list) && list.length > 0, '重建前应自动留一份快照');
+  const snap = JSON.parse(list[0].text);
+  assert.strictEqual(snap.state.pages[0].name, '被改过的名字', '快照应保留重建前的桌面');
+  assert.ok(snap.state.pages[0].items.some(function (i) { return i.id === 'custom'; }),
+    '快照应包含用户自己加的图标，可一键恢复');
+});
+
+test('R2 清理后旧 key 仍全部双写，real_apps_v1 保持 true', function () {
+  resetStore();
+  storage.loadState();
+  const keys = storage.LEGACY_KEYS;
+  Object.keys(keys).forEach(function (alias) {
+    assert.ok(Object.prototype.hasOwnProperty.call(global.wx._store, keys[alias]), '缺旧 key: ' + keys[alias]);
+  });
+  assert.strictEqual(global.wx.getStorageSync(keys.realApps), true, '回退保护标记必须继续双写');
 });
 
 console.log('\n汇总: PASS=' + passed + '  SKIP=' + skipped + '  FAIL=' + failed);

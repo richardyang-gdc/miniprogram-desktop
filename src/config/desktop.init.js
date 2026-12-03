@@ -19,9 +19,10 @@
  * 普通小程序可选：link（短链，优先）/ appid（兜底）/ icon / glyph / from / to
  *   必须有 link 或 appid；禁止写 demo 字段（出厂图标一律有效，杜绝空链接）。
  * 系统功能必填：name（覆盖注册表显示名）；icon/glyph/颜色由注册表提供，不必写。
+ *   系统功能图标默认 desktop: 1（复制下面示例行即可批量加）；
+ *   settings 例外：固定 dock:true、强制保留、不允许 visible:false（设置面板唯一入口）。
  *   id 必须是 src/registry/system-features.js 里已注册的功能（settings / timer / …），
  *   不能凭空新增；新增功能请先写代码注册，再在这里加一行。
- *   settings 强制保留，不允许 visible:false。
  *
  * ── 升级语义 ────────────────────────────────────────────────────────
  * 首次安装 / 清缓存：full 全量按本文件建桌面与图标。
@@ -43,11 +44,11 @@ module.exports = {
 
     // ── 系统功能：只配显示信息与初始归属，点击行为仍由注册表提供 ──
     { id: 'settings', kind: 'system', name: '设置',     dock: true   },  // 强制保留、不可隐藏；老桌面原位不动
-    { id: 'timer',    kind: 'system', name: '极简定时', desktop: 1  },  // 新装放桌面2；升级后保持用户已有位置
+    { id: 'timer',    kind: 'system', name: '极简定时', desktop: 1  },  // 新装放桌面1（系统功能默认桌面）；升级后保持用户已有位置
 
     // 隐藏示例：把上面 timer 那行改成下面这行，发布后老桌面上的 timer 会被一并删除
     // { id: 'timer', kind: 'system', name: '极简定时', visible: false },
     // 新增系统功能示例（先在 system-features.js 注册，再取消注释）：
-    // { id: 'newFeature', kind: 'system', name: '新功能', desktop: 2 },
+    // { id: 'newFeature', kind: 'system', name: '新功能', desktop: 1 },
   ]
 };
