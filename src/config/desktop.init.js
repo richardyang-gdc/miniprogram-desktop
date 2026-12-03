@@ -41,6 +41,10 @@ module.exports = {
     // ── 普通小程序：有效链接随配置发布，不再写死在代码里 ──
     { id: 'qqmusic', kind: 'miniapp', name: 'QQ音乐',     desktop: 1, link: '#小程序://QQ音乐/yAL3uh9Z4NUxI2d', icon: '/assets/icons/qqmusic.png',   glyph: 'Q', from: '#5CC99A', to: '#2E9E6B' },
     { id: 'music',   kind: 'miniapp', name: '网易云音乐', desktop: 1, link: '#小程序://网易云音乐听歌/OmQUwB4mHH166eH', appid: 'wx32431e4d2e38cc7b', glyph: '云', from: '#EE6B72', to: '#C62F3C' },
+    { id: 'wedevhelper',   kind: 'miniapp', name: '微信开发者助手', desktop: 1, link: '#小程序://开发者助手/xufQM4uBxlsyzfx', appid: '', glyph: '助', from: '#EE6B72', to: '#C62F3C' },
+    
+    // ── 桌面2 出厂图标（保留桌面2 声明，避免空页被收拢）──
+    { id: 'workbuddy', kind: 'miniapp', name: 'WorkBuddy', desktop: 2, link: '#小程序://WorkBuddy/KHMgUNZRaIJJeMk', glyph: 'W' },
 
     // ── 系统功能：只配显示信息与初始归属，点击行为仍由注册表提供 ──
     { id: 'settings', kind: 'system', name: '设置',     dock: true   },  // 强制保留、不可隐藏；老桌面原位不动

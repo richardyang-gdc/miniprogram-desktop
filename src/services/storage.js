@@ -18,6 +18,7 @@ const pageModel = require('../model/page.js');
 const migrator = require('../services/migrator.js');
 const manifest = require('../model/manifest.js');
 const desktopInit = require('./desktop-init.js');
+const placeholderCleanup = require('./placeholder-cleanup.js');
 
 const STATE_KEY = 'home_state_v3';
 /** 结构版本：v4 起 pages 为 [{ id, name, items }] */
@@ -130,6 +131,15 @@ function loadState() {
     state.settings.theme = legacy.settings.theme;
   }
 
+  // 数据层占位图标一次性清理（R2.5）：只对已有数据的设备跑一次。
+  // 有可删图标时先自动留一份快照（设置→恢复可一键还原），再写一次性标记防重复清理。
+  if (m.ok && !fresh && !placeholderCleanup.isDone(state)) {
+    const doomed = placeholderCleanup.findStale(state);
+    if (doomed.length) autoSnapshot(state, '清理无效图标前自动备份');
+    const cleaned = placeholderCleanup.apply(state);
+    placeholderCleanup.markDone(state, cleaned.removed);
+  }
+
   // 出厂基线：首次安装/清缓存走 full 全量铺桌面；已有数据走 sync 增量（签名一致则跳过）
   if (m.ok) {
     state = desktopInit.apply(state, m, {
@@ -238,6 +248,14 @@ function importState(text, currentState) {
       signature: m.signature,
       appliedIds: Array.isArray(prev.appliedIds) ? prev.appliedIds : [],
       lastInitAt: Number(prev.lastInitAt) || Date.now()
+    };
+    // 与签名提升同理：恢复快照后不再重复清理占位图标，保证「恢复所见即所得」。
+    const ck = placeholderCleanup.CLEANUP_KEY;
+    const prevCleanup = migrated.features[ck] || {};
+    migrated.features[ck] = {
+      done: true,
+      removed: Array.isArray(prevCleanup.removed) ? prevCleanup.removed : [],
+      at: Number(prevCleanup.at) || Date.now()
     };
   }
   // 校验通过后才落盘

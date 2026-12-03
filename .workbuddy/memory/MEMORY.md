@@ -26,8 +26,10 @@
 
 ## 当前进度（换会话前必看）
 
-- 分支 `f/timer`；R1 已提交 `267b605 refactor: 出厂基线配置化（R1）`（真机验收通过），起点 tag `refactor-r-start`。
-- 2026-12-03：R2「清理无效图标与过期代码」进行中，**等真机验收通过才提交**。
+- 分支 `f/timer`；R1 `267b605`、R2 `9f016cf 重构代码增加出厂设置功能` 均已真机验收通过并提交（已推送 origin/f/timer），工作区干净；起点 tag `refactor-r-start`。
+- 2026-12-03 12:50：R2.5 已实现**未提交**——数据层占位图标一次性清理接入（严格保护 + 自动快照 + done 标记）、桌面2 新增 WorkBuddy；A/B/C/D 全绿（state 72/18）。工作区 5 改 1 新增，等真机验收。
+- 用户拍板：数据层清理**接入**；桌面2 出厂保留（放 WorkBuddy）；`resetLayout()`＝恢复出厂设置，**不开放给用户**（保持死代码、不新增按钮）。三项遗留决策已清零。
+- 下一步：R3 收尾总验收（任务 #94）→ 打 `refactor-r-done` + 更新基线快照；验收记录 R2 / R2.5 表结论与签署仍空白待用户勾选。
 - 验收细项与累积待验清单见 `doc/系统重构/验收记录.md`；每日进展见 `.workbuddy/memory/<日期>.md`。
 
 ## 关键事实
@@ -37,6 +39,7 @@
 - Dock 与桌面图标互斥归属；设置图标全局唯一且不可删；名称全局唯一。
 - 出厂基线：维护者唯一编辑 `src/config/desktop.init.js`（.js 模块导出纯数据，一行一个图标）；可配桌面ID、普通/系统图标、系统图标显隐（`visible:false` 连老桌面已有那份一并删）；**系统功能图标默认 `desktop: 1`**，settings 例外固定 `dock:true`、永不隐藏且原位保留。归属三选一 `desktop:N`/`dock:true`/`visible:false` 必须且只能写一个，name 必填，未注册系统 id 会被拦下，校验失败零副作用不白屏。新增普通图标只需改此文件+上传；改已有行的名称/链接/归属不会推给老用户；仅用 appid 兜底需加 `app.json` 白名单；新系统功能须先在 `registry/system-features.js` 注册。
 - 初始化唯一入口 `storage.loadState()`：首次安装 full 全量铺桌面；发版配置签名变化走 sync 增量（只补新增 id 与空链接，不覆盖手填、不移动图标、appliedIds 防补回）；签名一致跳过。系统图标显隐由 policy 每次归一化，不依赖 sync。
+- 数据层占位清理（R2.5）：`services/placeholder-cleanup.js`，仅 8 个弃用 id + 原名 + 无短链/真实 AppID 才删；系统图标/文件夹/改名/有效链接一律保留。仅非首次安装跑一次，删前自动留快照（设置→恢复可还原），`features['placeholder-cleanup'].done` 防重复；恢复备份后 done 提升 true（所见即所得）。桌面2 出厂放 WorkBuddy（短链，无需白名单）。
 - 备份恢复：快照存 `state.features.backup.snapshots`（最多 5 条），设置面板「备份/恢复」两个入口；恢复走 `storage.importState` 并提升出厂签名；**不走剪贴板**（微信强制系统提示无法关闭）。`manager-config.json` 旧入口已于 2026-12-02 删除，勿再引用。
 - R2 清理后：`utils/apps.js` 只留 `HOME_PAGE_SIZE/chunk/flatten/detachItem/loadRecent`；`migrator.js` 不再写死链接清单；`app.json` 白名单只留配置里真实兜底 AppID；`resetLayout()` 死代码改调 `storage.resetToManifest()`（重建前自动留快照）。**旧 storage key 双写全部保留**，含 `real_apps_v1` 继续写 true，删了回退旧版会重复补图标。
 - 重构 tag：`refactor-s0-ready`（P0 完成，工作区干净）。

@@ -73,7 +73,8 @@ test('saveState → loadState 往返无损（pages/dock/recent/settings/features
       [
         { id: 'qqmusic', type: 'app', name: 'QQ音乐', link: '#小程序://QQ音乐/x', glyph: 'Q', from: '#5CC99A', to: '#2E9E6B', demo: false },
         { id: 'f1', type: 'folder', name: '工具', children: [
-          { id: 'note', type: 'app', name: '便签', appid: 'wx0000000000000005', glyph: '签', demo: true }
+          // id 不在弃用清单：验证文件夹内图标往返无损（占位清理另有用例覆盖）
+          { id: 'note_keep', type: 'app', name: '便签', appid: 'wx0000000000000005', glyph: '签', demo: true }
         ] }
       ]
     ],
@@ -83,7 +84,16 @@ test('saveState → loadState 往返无损（pages/dock/recent/settings/features
     ],
     recent: [{ id: 'qqmusic', time: 111 }, { id: 'music', time: 222 }],
     settings: { theme: 'light' },
-    features: { backup: { snapshots: [1, 2] } }
+    // 模拟已稳定运行的设备：出厂签名已应用、占位清理已完成，
+    // loadState 不会补图标/建页，往返才严格无损。
+    features: {
+      backup: { snapshots: [1, 2] },
+      'desktop-init': {
+        signature: require('../src/model/manifest.js').load().signature,
+        appliedIds: [], lastInitAt: 1
+      },
+      'placeholder-cleanup': { done: true, removed: [], at: 1 }
+    }
   };
   const saved = storage.saveState(state);
   assert.strictEqual(saved.version, 4);
@@ -107,6 +117,7 @@ test('saveState → loadState 往返无损（pages/dock/recent/settings/features
   const stripInit = function (features) {
     const out = Object.assign({}, features || {});
     delete out['desktop-init'];
+    delete out['placeholder-cleanup']; // R2.5 一次性清理标记，同属无损扩展
     return out;
   };
   assert.deepStrictEqual(stripInit(loaded.features), stripInit(state.features));
@@ -908,7 +919,12 @@ test('R1 sync：老 v4 页无 key 按序号兼容、不重排、不改名称、�
   ]);
   storage.saveState(old);
   const s = storage.loadState();
-  assert.strictEqual(s.pages.length, 1, '不应为配置里的桌面2 新建页（老桌面不重排）');
+  // 配置里桌面2 有 WorkBuddy 图标，sync 会按需追加一页；但已有页不得被重排或删除
+  assert.ok(s.pages.length >= 1, '已有页不得被删除');
+  if (s.pages.length > 1) {
+    assert.ok(itemsOf(s.pages[1]).some(function (i) { return i.id === 'workbuddy'; }),
+      '新增页只能来自配置里桌面2 的图标，不是系统图标补位');
+  }
   assert.strictEqual(s.pages[0].name, '自定义桌面', '名称不得被配置覆盖');
   const ids = itemsOf(s.pages[0]).map(function (i) { return i.id; });
   assert.strictEqual(ids[1], 'timer', 'timer 应留在用户放置的位置，不被 rebuild 到首位');
@@ -1115,7 +1131,10 @@ test('R1 端到端：老设备缺系统图标时经 loadState 补齐，且不新
       { name: '老桌面' })
   ], []));
   const s = storage.loadState();
-  assert.strictEqual(s.pages.length, 1, '补系统图标不应新建桌面页');
+  // 系统图标补位本身不新建页；若出现额外页，只能来自配置里桌面2 的 WorkBuddy
+  assert.ok(s.pages.slice(1).every(function (p) {
+    return itemsOf(p).some(function (i) { return i.id === 'workbuddy'; });
+  }), '系统图标补位不得新建桌面页');
   assert.strictEqual(s.pages[0].name, '老桌面');
   const all = [];
   s.pages.forEach(function (p) { itemsOf(p).forEach(function (i) { all.push(i.id); }); });
@@ -1228,6 +1247,126 @@ test('R2 清理后旧 key 仍全部双写，real_apps_v1 保持 true', function 
     assert.ok(Object.prototype.hasOwnProperty.call(global.wx._store, keys[alias]), '缺旧 key: ' + keys[alias]);
   });
   assert.strictEqual(global.wx.getStorageSync(keys.realApps), true, '回退保护标记必须继续双写');
+});
+
+// ---------- R2.5：数据层占位清理 + 桌面2 WorkBuddy ----------
+
+const cleanup = require('../src/services/placeholder-cleanup.js');
+
+function stale(id, name, appid) {
+  return { id: id, type: 'app', name: name, appid: appid, demo: true };
+}
+
+function allIds(state) {
+  const ids = [];
+  (state.pages || []).forEach(function (p) {
+    itemsOf(p).forEach(function (i) {
+      ids.push(i.id);
+      if (i.type === 'folder' && Array.isArray(i.children)) {
+        i.children.forEach(function (c) { ids.push(c.id); });
+      }
+    });
+  });
+  (state.dock || []).forEach(function (i) { ids.push(i.id); });
+  return ids;
+}
+
+test('R2.5 数据层清理：顶层 / 文件夹 / Dock 的占位图标被删，其余图标完好', function () {
+  resetStore();
+  storage.saveState(v4State([
+    pageModel.create([
+      stale('read', '微信读书', 'wx0000000000000001'),
+      stale('video', '腾讯视频', 'wx0000000000000002'),
+      { id: 'keep', type: 'app', name: '我的图标', link: '#小程序://x', demo: false },
+      { id: 'f', type: 'folder', name: '工具', children: [
+        stale('note', '便签', 'wx0000000000000005'),
+        { id: 'child_keep', type: 'app', name: '留着', link: '#小程序://y', demo: false }
+      ] }
+    ], { name: '老桌面' })
+  ], [stale('ledger', '记账本', 'wx0000000000000004')]));
+  const s = storage.loadState();
+  const ids = allIds(s);
+  ['read', 'video', 'ledger', 'note'].forEach(function (id) {
+    assert.strictEqual(ids.indexOf(id), -1, '占位图标应删除: ' + id);
+  });
+  assert.ok(ids.indexOf('keep') > -1 && ids.indexOf('child_keep') > -1, '普通图标不得误删');
+  assert.ok(ids.indexOf('f') > -1, '还有内容的文件夹不得被删');
+  assert.strictEqual(cleanup.isDone(s), true, '应写入一次性标记');
+  assert.ok(s.features['placeholder-cleanup'].removed.indexOf('read') > -1);
+});
+
+test('R2.5 清理保护：改名 / 真实短链 / 真实 AppID / 系统图标 / 非清单 id 一律保留', function () {
+  const keep = [
+    { id: 'read', name: '我改过名', appid: 'wx0000000000000001', demo: true },
+    { id: 'video', name: '腾讯视频', link: '#小程序://真链接/x', demo: false },
+    { id: 'calendar', name: '日历', appid: 'wx32431e4d2e38cc7b', demo: false },
+    { id: 'settings', name: '设置', system: true },
+    { id: 'timer', name: '极简定时', system: true },
+    { id: 'other', name: '计算器', appid: 'wx0000000000000007', demo: true },
+    { id: 'f', type: 'folder', name: '便签', children: [] }
+  ];
+  keep.forEach(function (it) {
+    assert.strictEqual(cleanup.isStale(it), false, '不应判定为占位: ' + it.id);
+  });
+  assert.strictEqual(cleanup.isStale(stale('calc', '计算器', 'wx0000000000000007')), true);
+  assert.strictEqual(cleanup.isStale({ id: 'album', name: '相册', link: '', appid: '', demo: true }), true,
+    '空链接 + 原名也应清理');
+});
+
+test('R2.5 清理前自动留快照，且只跑一次', function () {
+  resetStore();
+  storage.saveState(v4State([
+    pageModel.create([stale('weather', '天气', 'wx0000000000000008')], { name: '老桌面' })
+  ], []));
+  const s = storage.loadState();
+  const snaps = s.features.backup && s.features.backup.snapshots;
+  assert.ok(Array.isArray(snaps) && snaps.length === 1, '清理前应留 1 份自动快照');
+  assert.ok(/清理无效图标前自动备份/.test(snaps[0].label));
+  const snapshotState = JSON.parse(snaps[0].text).state;
+  assert.ok(JSON.stringify(snapshotState).indexOf('weather') > -1, '快照应含清理前的数据，可一键还原');
+  const second = storage.loadState();
+  assert.strictEqual(second.features.backup.snapshots.length, 1, '不应重复留快照');
+  assert.strictEqual(allIds(second).indexOf('weather'), -1, '不应重复清理');
+});
+
+test('R2.5 恢复备份后不重复清理（所见即所得）', function () {
+  resetStore();
+  storage.saveState(v4State([
+    pageModel.create([stale('album', '相册', 'wx0000000000000009')], { name: '老桌面' })
+  ], []));
+  const first = storage.loadState();
+  const r = storage.importState(first.features.backup.snapshots[0].text);
+  assert.strictEqual(r.ok, true);
+  assert.ok(allIds(r.state).indexOf('album') > -1, '恢复后应还原清理前的占位图标');
+  assert.strictEqual(cleanup.isDone(r.state), true, '恢复后标记应提升为 done');
+  assert.ok(allIds(storage.loadState()).indexOf('album') > -1, '下次冷启动不应再清掉恢复的图标');
+});
+
+test('R2.5 首次安装：不触发数据层清理，桌面2 铺出 WorkBuddy 且链接有效', function () {
+  resetStore();
+  const s = storage.loadState();
+  assert.strictEqual(s.pages.length, 2, '配置声明 2 个桌面，应都铺出');
+  const wb = itemsOf(s.pages[1]).filter(function (i) { return i.id === 'workbuddy'; })[0];
+  assert.ok(wb, '桌面2 应有 WorkBuddy');
+  assert.strictEqual(wb.link, '#小程序://WorkBuddy/KHMgUNZRaIJJeMk');
+  assert.notStrictEqual(wb.demo, true);
+  assert.strictEqual(s.features.backup, undefined, '首次安装不应产生清理快照');
+  assert.strictEqual(cleanup.isDone(s), false, '首次安装不跑数据层清理');
+});
+
+test('R2.5 sync：老设备升级后补 WorkBuddy 到桌面2，已有页不重排', function () {
+  resetStore();
+  storage.saveState(v4State([
+    pageModel.create([{ id: 'mine', type: 'app', name: '我的', link: '#小程序://x', demo: false }],
+      { name: '我的桌面' })
+  ], []));
+  const s = storage.loadState();
+  assert.ok(s.pages.length >= 2, '应为桌面2 追加一页');
+  assert.strictEqual(s.pages[0].name, '我的桌面', '已有页名称不得被覆盖');
+  const extra = s.pages.slice(1).map(function (p) {
+    return itemsOf(p).map(function (i) { return i.id; }).join(',');
+  }).join(',');
+  assert.ok(extra.indexOf('workbuddy') > -1, '新图标应出现在新增页');
 });
 
 console.log('\n汇总: PASS=' + passed + '  SKIP=' + skipped + '  FAIL=' + failed);
