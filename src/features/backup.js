@@ -146,6 +146,14 @@ const actions = [
     id: 'backupRestore',
     title: '恢复',
     run: function (page) { doRestore(page); }
+  },
+  {
+    // 恢复出厂：复用页面已有的 resetLayout（storage.resetToManifest 重建前自动留快照）
+    id: 'factoryReset',
+    title: '重置',
+    run: function (page) {
+      if (page && typeof page.resetLayout === 'function') page.resetLayout();
+    }
   }
 ];
 

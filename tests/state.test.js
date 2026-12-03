@@ -559,6 +559,11 @@ test('阶段四 4.3：backup Feature 已注册，actions 提供备份/恢复两�
   const ids = features.getActions().map(function (a) { return a.id; });
   assert.strictEqual(ids.indexOf('backupSave') > -1, true, '备份按钮未注册');
   assert.strictEqual(ids.indexOf('backupRestore') > -1, true, '恢复按钮未注册');
+  // 重置按钮接在「恢复」之后
+  assert.strictEqual(ids.indexOf('factoryReset'), ids.indexOf('backupRestore') + 1, '重置须紧随恢复按钮');
+  const factoryReset = backupFeature.actions.find(function (a) { return a.id === 'factoryReset'; });
+  assert.ok(factoryReset && factoryReset.title === '重置');
+  assert.strictEqual(typeof factoryReset.run, 'function');
   // hidden 的 openTheme 仍不渲染
   assert.strictEqual(ids.indexOf('openTheme'), -1);
 });
@@ -1081,9 +1086,10 @@ test('R1 桌面名称 v4：sync 不改用户自定义名称与页 id', function 
   assert.strictEqual(loaded.pages[1].id, p2.id);
 });
 
-test('R1 Feature 注册：desktop-init 无 actions / settingsRows，设置面板按钮数不变', function () {
+test('R1 Feature 注册：desktop-init 无 actions / settingsRows，设置面板仅保留备份/恢复/重置三按钮', function () {
+  // 重置为用户明确授权新增（2026-12-03），接在「恢复」之后；desktop-init 本身仍不新增按钮
   assert.deepStrictEqual(features.getActions().map(function (a) { return a.id; }),
-    ['backupSave', 'backupRestore'], '不得新增按钮');
+    ['backupSave', 'backupRestore', 'factoryReset']);
   const initFeature = require('../src/features/desktop-init.js');
   assert.strictEqual(initFeature.id, 'desktop-init');
   assert.deepStrictEqual(initFeature.actions, []);

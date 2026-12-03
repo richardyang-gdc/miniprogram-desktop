@@ -760,8 +760,10 @@ Page({
   resetLayout() {
     const that = this;
     wx.showModal({
-      title: '恢复默认布局',
-      content: '将清空删除、分组与多桌面记录，恢复初始图标。确定吗？',
+      title: '重置',
+      content: '将按出厂配置重建全部桌面与 Dock，当前布局会被替换。重置前会自动备份，可在「恢复」中回退。确定继续吗？',
+      confirmText: '重置',
+      cancelText: '取消',
       success(res) {
         if (res.confirm) {
           // R2：不再依赖 apps.js 的默认清单，改由出厂配置 reset 全量重建；
