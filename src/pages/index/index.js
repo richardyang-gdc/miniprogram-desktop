@@ -28,6 +28,7 @@ const systemFeatures = require('../../registry/system-features.js');
 const geometry = require('../../services/geometry.js');
 // @deprecated 阶段三 3.2.3：拖拽编排抽离到 drag.js，下方 touch 入口均为薄封装
 const drag = require('../../services/drag.js');
+const pageModel = require('../../model/page.js');
 
 const MAX_DOCK = 4;
 // 切桌面只认屏幕左右边缘的窄条；不再用相对位移判定，避免操作边缘图标就误切
@@ -82,23 +83,28 @@ function indexOfId(items, id) {
   return (items || []).findIndex(function (item) { return item.id === id; });
 }
 
+// v4：pages 是 [{ id, name, items }]，页内图标统一用 pageModel.itemsOf 取
 function findInPages(pages, id) {
   for (let p = 0; p < pages.length; p++) {
-    const idx = indexOfId(pages[p], id);
+    const idx = indexOfId(pageModel.itemsOf(pages[p]), id);
     if (idx > -1) return { page: p, index: idx };
   }
   return null;
 }
 
+// 浅拷贝：页对象保留 id/name，items 换新数组，避免改动直接落在 this.data 上
 function clonePages(pages) {
-  return (pages || []).map(function (page) { return page.slice(); });
+  return (pages || []).map(function (page) {
+    return { id: page.id, name: page.name, items: pageModel.itemsOf(page).slice() };
+  });
 }
 
 function removeFromPages(pages, id) {
   for (let p = 0; p < pages.length; p++) {
-    const idx = indexOfId(pages[p], id);
+    const items = pageModel.itemsOf(pages[p]);
+    const idx = indexOfId(items, id);
     if (idx > -1) {
-      pages[p].splice(idx, 1);
+      items.splice(idx, 1);
       return true;
     }
   }
@@ -140,7 +146,7 @@ function buildVisible(items, keyword, dockIds) {
 function allItemEntries(pages, dockItems) {
   const result = [];
   (pages || []).forEach(function (page, p) {
-    (page || []).forEach(function (item, i) {
+    (pageModel.itemsOf(page)).forEach(function (item, i) {
       result.push({ item: item, at: { page: p, index: i } });
       if (item.type === 'folder') {
         (item.children || []).forEach(function (child, ci) {
@@ -164,7 +170,8 @@ Page({
     actionLeft: 14,
     homeHeight: 520,
     keyword: '',
-    pages: [[]],
+    // v4：页对象数组，onLoad 会立刻用 storage 里的真实数据覆盖
+    pages: [],
     // 拖拽期间当前页的预览顺序（实时让位），非拖拽时为 null
     previewPage: null,
     items: [],
@@ -259,7 +266,7 @@ Page({
     const state = storage.loadState();
     this._state = state;
     features.callHook('onStateLoad', state);
-    const pages = state.pages;
+    const pages = pageModel.normalize(state.pages);
     const dockItems = state.dock;
     const dockIds = dockItems.map(function (it) { return it.id; });
     const items = flatten(pages).concat(dockItems);
@@ -332,7 +339,10 @@ Page({
 
   // 布局变化后统一刷新：桌面 + Dock 一起落盘，避免两者引用同一图标造成重复。
   _commit(pages, dockItems, options) {
-    const nextPages = pages && pages.length ? pages : [[]];
+    // v4：页是对象，空布局兜底也要带 id 与默认名；normalize 只补缺失字段，不动已有 id/name
+    const nextPages = pages && pages.length
+      ? pageModel.normalize(pages)
+      : [pageModel.create([], { name: pageModel.defaultName(0) })];
     const nextDock = (dockItems || []).slice(0, MAX_DOCK);
     const dockIds = nextDock.map(function (it) { return it.id; });
     // 统一落盘：home_state_v3 权威 + 全部旧 key 双写（含 dock_ids_v1 / home_layout_v2 / home_theme_v1）
@@ -369,7 +379,30 @@ Page({
 
   // 只更新 Dock：传入完整图标对象，桌面保持不变
   setDockItems(items, options) {
-    this._commit(this.data.pages || [[]], items || [], options);
+    this._commit(this.data.pages || [pageModel.create([], { name: pageModel.defaultName(0) })], items || [], options);
+  },
+
+  // 新建一页：id 自动生成，默认名按「插入位置」取「桌面N」，重名自动加后缀
+  _newPage(items, position) {
+    const list = Array.isArray(items) ? items : [];
+    const at = typeof position === 'number' && position >= 0 ? position : this.data.pages.length;
+    return pageModel.create(list, { name: this._uniquePageName(pageModel.defaultName(at)) });
+  },
+
+  // 桌面名称唯一（空名不参与校验，允许多页留空）；excludeId 用于改名时排除自身
+  _pageNameExists(name, excludeId) {
+    return names.pageNameExists(name, excludeId, this.data.pages);
+  },
+
+  _uniquePageName(base, excludeId) {
+    const root = (base || '').trim() || pageModel.defaultName(0);
+    let name = root;
+    let i = 2;
+    while (this._pageNameExists(name, excludeId)) {
+      name = root + ' ' + i;
+      i += 1;
+    }
+    return name;
   },
 
   // 桌面/文件夹图标移入 Dock：从桌面摘除，按落点插入 Dock
@@ -399,13 +432,14 @@ Page({
     const pages = clonePages(this.data.pages);
     let dest = typeof targetPage === 'number' ? targetPage : this.data.currentPage;
     if (dest < 0 || dest >= pages.length) dest = pages.length - 1;
-    if (!pages[dest]) pages[dest] = [];
-    if (pages[dest].length >= HOME_PAGE_SIZE) {
-      pages.splice(dest + 1, 0, [moved]);
+    if (!pages[dest]) pages[dest] = this._newPage([]);
+    const items = pageModel.itemsOf(pages[dest]);
+    if (items.length >= HOME_PAGE_SIZE) {
+      pages.splice(dest + 1, 0, this._newPage([moved], dest + 1));
       dest += 1;
     } else {
-      const at = Math.max(0, Math.min(typeof insertAt === 'number' ? insertAt : pages[dest].length, pages[dest].length));
-      pages[dest].splice(at, 0, moved);
+      const at = Math.max(0, Math.min(typeof insertAt === 'number' ? insertAt : items.length, items.length));
+      items.splice(at, 0, moved);
     }
     this._commit(pages, dock, { current: dest });
     return true;
@@ -432,13 +466,14 @@ Page({
   _placeOnCurrentPage(pages, item, insertAt) {
     let dest = this.data.currentPage;
     if (dest < 0 || dest >= pages.length) dest = pages.length - 1;
-    if (!pages[dest]) pages[dest] = [];
-    if (pages[dest].length >= HOME_PAGE_SIZE) {
-      pages.splice(dest + 1, 0, [item]);
+    if (!pages[dest]) pages[dest] = this._newPage([]);
+    const items = pageModel.itemsOf(pages[dest]);
+    if (items.length >= HOME_PAGE_SIZE) {
+      pages.splice(dest + 1, 0, this._newPage([item], dest + 1));
       return dest + 1;
     }
-    const at = Math.max(0, Math.min(typeof insertAt === 'number' ? insertAt : pages[dest].length, pages[dest].length));
-    pages[dest].splice(at, 0, item);
+    const at = Math.max(0, Math.min(typeof insertAt === 'number' ? insertAt : items.length, items.length));
+    items.splice(at, 0, item);
     return dest;
   },
 
@@ -712,6 +747,18 @@ Page({
     });
   },
 
+  // 桌面名称：失焦即保存。空名允许（显示为空）；重名自动加后缀，与图标改名口径一致
+  onPageNameBlur(e) {
+    const index = Number(e.currentTarget.dataset.index);
+    const raw = e && e.detail && typeof e.detail.value === 'string' ? e.detail.value : '';
+    const value = raw.trim();
+    const pages = clonePages(this.data.pages);
+    if (!pages[index]) return;
+    if (value === (pages[index].name || '')) return;   // 没改动就不落盘
+    pages[index].name = value ? this._uniquePageName(value, pages[index].id) : '';
+    this.applyLayout(pages, { current: this.data.currentPage });
+  },
+
   onPageDotTap(e) {
     const that = this;
     this.setData({ currentPage: Number(e.currentTarget.dataset.index) || 0 }, function () {
@@ -755,7 +802,7 @@ Page({
     if (dockIdx < 0 && !found) return;
     const item = dockIdx > -1
       ? this.data.dockApps[dockIdx]
-      : this.data.pages[found.page][found.index];
+      : pageModel.itemsOf(this.data.pages[found.page])[found.index];
 
     this.confirmDelete(item.name, () => {
       // Dock 内图标：删除即从 Dock 移除，桌面不会残留同名图标
@@ -768,19 +815,20 @@ Page({
       const pages = clonePages(this.data.pages);
       const loc = findInPages(pages, id);
       if (!loc) return;
-      const removed = pages[loc.page].splice(loc.index, 1)[0];
+      const pageItems = pageModel.itemsOf(pages[loc.page]);
+      const removed = pageItems.splice(loc.index, 1)[0];
       // 系统功能图标：删除文件夹时把它移回桌面原位置，不跟着一起删掉
       if (removed && removed.type === 'folder') {
         const sysChildren = (removed.children || []).filter(function (c) { return systemFeatures.isSystem(c && c.id); });
         if (sysChildren.length) {
           removed.children = (removed.children || []).filter(function (c) { return !systemFeatures.isSystem(c && c.id); });
-          sysChildren.forEach(function (s, i) { pages[loc.page].splice(loc.index + i, 0, s); });
+          sysChildren.forEach(function (s, i) { pageItems.splice(loc.index + i, 0, s); });
         }
       }
 
       let current = this.data.currentPage;
       // iPhone 行为：桌面清空后自动移除该页
-      if (!pages[loc.page].length && pages.length > 1) {
+      if (!pageItems.length && pages.length > 1) {
         pages.splice(loc.page, 1);
         if (loc.page < current) current -= 1;
         if (current >= pages.length) current = pages.length - 1;
@@ -809,7 +857,7 @@ Page({
     const id = e.currentTarget.dataset.id;
     const found = findInPages(this.data.pages, id);
     const item = found
-      ? this.data.pages[found.page][found.index]
+      ? pageModel.itemsOf(this.data.pages[found.page])[found.index]
       : (this.data.dockApps || []).find(function (it) { return it.id === id; });
     if (!item || item.type === 'folder') return;
 
@@ -959,7 +1007,7 @@ Page({
 
     const found = findInPages(this.data.pages, id);
     const item = found
-      ? this.data.pages[found.page][found.index]
+      ? pageModel.itemsOf(this.data.pages[found.page])[found.index]
       : (this.data.dockApps || []).find(function (it) { return it.id === id; });
     if (!item) return;
     const kind = appItem.detectKind(item);
@@ -1193,12 +1241,13 @@ Page({
       // 追加到当前桌面；当前页满则在其后新建一页并跳过去
       let target = this.data.currentPage;
       if (target < 0 || target >= pages.length) target = pages.length - 1;
-      if (!pages.length) pages.push([]);
-      if ((pages[target] || []).length >= HOME_PAGE_SIZE) {
-        pages.splice(target + 1, 0, [item]);
+      if (!pages.length) pages.push(this._newPage([]));
+      const targetItems = pageModel.itemsOf(pages[target]);
+      if (targetItems.length >= HOME_PAGE_SIZE) {
+        pages.splice(target + 1, 0, this._newPage([item], target + 1));
         target += 1;
       } else {
-        pages[target].push(item);
+        targetItems.push(item);
       }
       this.setData({ setting: null, settingStepsOpen: false, settingHelpKey: "", settingNameError: false });
       this.applyLayout(pages, { current: target });
@@ -1219,14 +1268,15 @@ Page({
     }
     const loc = findInPages(pages, s.id);
     if (loc) {
-      const merged = Object.assign({}, pages[loc.page][loc.index], patch, {
+      const locItems = pageModel.itemsOf(pages[loc.page]);
+      const merged = Object.assign({}, locItems[loc.index], patch, {
         // 小程序填入短链或真实 AppID 后才允许跳转；占位示例仍保持 demo
         demo: kind === 'miniapp'
-          ? (canLaunch ? false : pages[loc.page][loc.index].demo)
+          ? (canLaunch ? false : locItems[loc.index].demo)
           : false
       });
       // fromLegacy 从扁平字段重建 kind/data/style 权威字段，再 sync 回写镜像，避免旧 data 覆盖新 link
-      pages[loc.page][loc.index] = appItem.sync(appItem.fromLegacy(merged));
+      locItems[loc.index] = appItem.sync(appItem.fromLegacy(merged));
       this.setData({ setting: null, settingStepsOpen: false, settingHelpKey: "", settingNameError: false });
       this.applyLayout(pages);
       return;
@@ -1419,9 +1469,13 @@ Page({
     if (!folder || (folder.children || []).length > 0) return false;
     const id = folder.id;
     let pages = this.data.pages.map(function (page) {
-      return page.filter(function (item) { return item.id !== id; });
-    }).filter(function (page) { return page.length > 0; });
-    if (!pages.length) pages = [[]];
+      return {
+        id: page.id,
+        name: page.name,
+        items: pageModel.itemsOf(page).filter(function (item) { return item.id !== id; })
+      };
+    }).filter(function (page) { return page.items.length > 0; });
+    if (!pages.length) pages = [this._newPage([])];
     this.applyLayout(pages);
     this.syncDockAfterDelete(id);
     if (this.data.folder && this.data.folder.id === id) this.setFolder(null);
@@ -1430,9 +1484,13 @@ Page({
 
   _folderItemsWith(folder) {
     return this.data.pages.map(function (page) {
-      return page.map(function (item) {
-        return item.type === 'folder' && item.id === folder.id ? folder : item;
-      });
+      return {
+        id: page.id,
+        name: page.name,
+        items: pageModel.itemsOf(page).map(function (item) {
+          return item.type === 'folder' && item.id === folder.id ? folder : item;
+        })
+      };
     });
   },
 
@@ -1638,9 +1696,13 @@ Page({
       const dest = this._placeOnCurrentPage(pages, moved, -1);
       if (!f.children.length) {
         pages = pages.map(function (page) {
-          return page.filter(function (item) { return item.id !== f.id; });
-        }).filter(function (page) { return page.length > 0; });
-        if (!pages.length) pages = [[]];
+          return {
+            id: page.id,
+            name: page.name,
+            items: pageModel.itemsOf(page).filter(function (item) { return item.id !== f.id; })
+          };
+        }).filter(function (page) { return page.items.length > 0; });
+        if (!pages.length) pages = [this._newPage([])];
         dock = dock.filter(function (it) { return it.id !== f.id; });
         this._commit(pages, dock, { current: Math.min(dest, pages.length - 1) });
         this.setFolder(null);

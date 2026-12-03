@@ -8,11 +8,13 @@
  */
 
 const appItem = require('../model/app-item.js');
+const pageModel = require('../model/page.js');
 const migrator = require('../services/migrator.js');
 const { defaultLayout, DOCK_IDS } = require('../utils/apps.js');
 
 const STATE_KEY = 'home_state_v3';
-const STATE_VERSION = 3;
+/** 结构版本：v4 起 pages 为 [{ id, name, items }] */
+const STATE_VERSION = 4;
 const LEGACY_KEYS = {
   pages: 'home_pages_v1',
   layout: 'home_layout_v2',
@@ -31,7 +33,11 @@ function set(key, value) {
 }
 
 function defaultState() {
-  return { version: STATE_VERSION, pages: [[]], dock: [], recent: [], settings: { theme: 'dark' }, features: {} };
+  return {
+    version: STATE_VERSION,
+    pages: [pageModel.create([], { name: pageModel.defaultName(0) })],
+    dock: [], recent: [], settings: { theme: 'dark' }, features: {}
+  };
 }
 
 // 旧 key 读取 + 组装 migrator 输入
@@ -58,10 +64,17 @@ function readLegacyRaw() {
   };
 }
 
-// 校验权威 state 结构：字段齐全且版本正确，否则视为损坏
+// 页结构判定：v3 的裸数组与 v4 的页对象都算合法（v3 会走迁移升级）
+function isPageList(pages) {
+  return Array.isArray(pages) && pages.length > 0 && pages.every(function (page) {
+    return Array.isArray(page) || pageModel.isPage(page);
+  });
+}
+
+// 校验权威 state 结构：字段齐全且页结构可识别，否则视为损坏
 function isAuthoritative(state) {
-  return !!state && state.version === STATE_VERSION &&
-    Array.isArray(state.pages) && state.pages.length > 0 && state.pages.every(Array.isArray) &&
+  return !!state && (state.version === 3 || state.version === STATE_VERSION) &&
+    isPageList(state.pages) &&
     Array.isArray(state.dock) &&
     Array.isArray(state.recent) &&
     !!state.settings && typeof state.settings === 'object';
@@ -109,7 +122,10 @@ function saveState(state, options) {
   const s = state || defaultState();
   // 阶段二：所有写入权威 key 的图标都经过 sync，补 kind/style/data 权威字段；
   // 扁平镜像字段同步保留，WXML 与现有逻辑零改动。
-  const pages = appItem.syncList((s.pages && s.pages.length) ? s.pages : [[]]);
+  // v4：页是对象，items 单独 sync；id/name 原样保留（name 允许空串）
+  const pages = pageModel.normalize(s.pages).map(function (page) {
+    return { id: page.id, name: page.name, items: appItem.syncItems(page.items) };
+  });
   const dock = appItem.syncList((s.dock || []).slice(0, 4));
   const recent = (s.recent || []).slice(0, 20);
   const theme = (s.settings && s.settings.theme) === 'light' ? 'light' : 'dark';
@@ -124,8 +140,9 @@ function saveState(state, options) {
 
   set(STATE_KEY, normalized);
 
-  // 旧 key 双写：内容必须是 legacy 结构（toLegacy 剥离 kind/style/data）
-  const legacyPages = appItem.toLegacyList(pages);
+  // 旧 key 双写：内容必须是 legacy 结构（toLegacy 剥离 kind/style/data），
+  // 且页结构要退回 v3 的二维数组——旧版本代码不认识页对象
+  const legacyPages = appItem.toLegacyList(pages.map(function (page) { return page.items; }));
   const legacyDock = appItem.toLegacyList(dock);
   set(LEGACY_KEYS.pages, legacyPages);
   set(LEGACY_KEYS.layout, migrator.flatten(legacyPages));
@@ -185,7 +202,7 @@ function importState(text, currentState) {
 
 function countItems(state) {
   let n = 0;
-  (state.pages || []).forEach(function (page) { n += (page || []).length; });
+  (state.pages || []).forEach(function (page) { n += pageModel.itemsOf(page).length; });
   return n;
 }
 

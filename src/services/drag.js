@@ -4,6 +4,7 @@
 // 逻辑逐字复制自抽取前 index.js 的拖拽编排，禁止顺手优化落点/让位/合并规则。
 
 const gesture = require('./gesture.js');
+const pageModel = require('../model/page.js');
 const HOME_PAGE_SIZE = require('../utils/apps.js').HOME_PAGE_SIZE;
 
 // 与 index.js 同值常量（契约固定签名，不能通过参数传入）
@@ -16,13 +17,16 @@ function indexOfId(items, id) {
 }
 function findInPages(pages, id) {
   for (let p = 0; p < pages.length; p++) {
-    const idx = indexOfId(pages[p], id);
+    const idx = indexOfId(pageModel.itemsOf(pages[p]), id);
     if (idx > -1) return { page: p, index: idx };
   }
   return null;
 }
+// v4：页是对象，拷贝时保留 id/name，只换 items 数组
 function clonePages(pages) {
-  return (pages || []).map(function (page) { return page.slice(); });
+  return (pages || []).map(function (page) {
+    return { id: page.id, name: page.name, items: pageModel.itemsOf(page).slice() };
+  });
 }
 
 // ---------- 桌面 / Dock 共用 ----------
@@ -67,7 +71,7 @@ function onItemTouchMove(page, e) {
   const selfGridIndex = start.source === 'grid' ? start.index : -1;
   const dragItem = start.source === 'dock'
     ? (page.data.dockApps[start.dockIndex] || null)
-    : ((page.data.pages[start.page] || [])[start.index] || null);
+    : (pageModel.itemsOf(page.data.pages[start.page])[start.index] || null);
 
   // 覆盖合并优先；否则按左右半边让位排序。只停在起始页时做同页判定。
   const onSourcePage = !overDock && target === start.page && selfGridIndex >= 0;
@@ -99,7 +103,7 @@ function onItemTouchMove(page, e) {
   if (start.source === 'dock' && !overDock && dragItem && dropIndex < 0) {
     dropIndex = page._findDropIndex(judge.x, judge.y, -1);
     if (dropIndex >= 0) {
-      const arr = (page.data.pages[page.data.currentPage] || []).slice();
+      const arr = pageModel.itemsOf(page.data.pages[page.data.currentPage]).slice();
       arr.splice(Math.max(0, Math.min(dropIndex, arr.length)), 0, dragItem);
       previewPage = arr;
     }
@@ -194,7 +198,7 @@ function onDockTouchEnd(page, e) {
 // 同页松手结算：重新取矩形判定落点，命中图标合并，空白采用实时预览顺序。
 function _finishSamePage(page, start, point, pages, reset, fromPage, fromIndex, ids) {
   const finalize = (rects) => {
-    const targetPage = pages[fromPage] || [];
+    const targetPage = pageModel.itemsOf(pages[fromPage]);
     const moved = targetPage[fromIndex];
     if (!moved || !targetPage[fromIndex]) {
       page.setData(reset);
@@ -243,7 +247,11 @@ function _finishSamePage(page, start, point, pages, reset, fromPage, fromIndex, 
       const idsNow = page._previewPage.map(function (it) { return it.id; });
       const same = idsNow.length === targetPage.length && idsNow.every(function (id, i) { return targetPage[i].id === id; });
       if (!same) {
-        pages[fromPage] = page._previewPage.slice();
+        pages[fromPage] = {
+          id: pages[fromPage].id,
+          name: pages[fromPage].name,
+          items: page._previewPage.slice()
+        };
         changed = true;
       }
     } else if (page.data.dropIndex >= 0) {
@@ -319,7 +327,7 @@ function onItemTouchEnd(page, e) {
     const draggedLoc = findInPages(page.data.pages, start.id);
     const dragged = start.source === 'dock'
       ? page.data.dockApps[start.dockIndex]
-      : (draggedLoc ? page.data.pages[draggedLoc.page][draggedLoc.index] : null);
+      : (draggedLoc ? pageModel.itemsOf(page.data.pages[draggedLoc.page])[draggedLoc.index] : null);
     if (!dragged) {
       page.setData(reset);
       return;
@@ -356,7 +364,7 @@ function onItemTouchEnd(page, e) {
 
   // ---------- 桌面内拖拽 ----------
   const fromPage = Math.min(start.page, pages.length - 1);
-  const target = pages[fromPage] || [];
+  const target = pageModel.itemsOf(pages[fromPage]);
   const fromIndex = start.index;
   if (!target[fromIndex]) {
     page.setData(reset);
@@ -367,7 +375,7 @@ function onItemTouchEnd(page, e) {
   if (targetPage >= pages.length) {
     const moved = target.splice(fromIndex, 1)[0];
     if (!target.length && pages.length > 1) pages.splice(fromPage, 1);
-    pages.push([moved]);
+    pages.push(page._newPage([moved], pages.length));
     if (wx.vibrateShort) wx.vibrateShort({ type: 'medium' });
     page.setData(reset);
     page.applyLayout(pages, { current: pages.length - 1 });
@@ -378,9 +386,9 @@ function onItemTouchEnd(page, e) {
   if (targetPage !== fromPage) {
     const moved = target.splice(fromIndex, 1)[0];
     let dest = targetPage;
-    const destPage = pages[dest] || [];
+    const destPage = pageModel.itemsOf(pages[dest]);
     if (destPage.length >= HOME_PAGE_SIZE) {
-      pages.splice(dest + 1, 0, [moved]);
+      pages.splice(dest + 1, 0, page._newPage([moved], dest + 1));
       dest += 1;
     } else {
       destPage.push(moved);
@@ -551,9 +559,13 @@ function _moveFolderItemToDesktop(page, id, point, reset) {
   const emptied = !f.children.length;
   if (emptied) {
     pages = pages.map(function (p) {
-      return p.filter(function (item) { return item.id !== f.id; });
-    }).filter(function (p) { return p.length > 0; });
-    if (!pages.length) pages = [[]];
+      return {
+        id: p.id,
+        name: p.name,
+        items: pageModel.itemsOf(p).filter(function (item) { return item.id !== f.id; })
+      };
+    }).filter(function (p) { return p.items.length > 0; });
+    if (!pages.length) pages = [page._newPage([])];
     dock = dock.filter(function (it) { return it.id !== f.id; });
   }
 

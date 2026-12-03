@@ -12,6 +12,7 @@
  */
 
 const systemFeatures = require('../registry/system-features.js');
+const pageModel = require('../model/page.js');
 
 const APPS = [
   { id: 'qqmusic', name: 'QQ音乐', link: '#小程序://QQ音乐/yAL3uh9Z4NUxI2d', icon: '/assets/icons/qqmusic.png', glyph: 'Q', from: '#5CC99A', to: '#2E9E6B', demo: false },
@@ -65,10 +66,11 @@ function chunk(list, size) {
   return pages.length ? pages : [[]];
 }
 
+// v4 页对象与 v3 裸数组都支持
 function flatten(pages) {
   const result = [];
   (pages || []).forEach(function (page) {
-    (page || []).forEach(function (item) { result.push(item); });
+    pageModel.itemsOf(page).forEach(function (item) { result.push(item); });
   });
   return result;
 }
@@ -141,7 +143,7 @@ function saveDockItems(items) {
 function detachItem(pages, id) {
   let removed = null;
   for (let p = 0; p < (pages || []).length && !removed; p++) {
-    const page = pages[p];
+    const page = pageModel.itemsOf(pages[p]);
     const idx = page.findIndex(function (it) { return it.id === id; });
     if (idx > -1) {
       removed = page.splice(idx, 1)[0];

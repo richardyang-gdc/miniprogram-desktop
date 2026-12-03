@@ -51,6 +51,11 @@ function resetStore() {
 const storage = require('../src/services/storage.js');
 const migrator = require('../src/services/migrator.js');
 const systemFeatures = require('../src/registry/system-features.js');
+const pageModel = require('../src/model/page.js');
+
+// v4：pages 是 [{ id, name, items }]。测试输入仍可用旧二维数组（迁移会包成页对象），
+// 但断言侧一律用 itemsOf 取值。
+function itemsOf(page) { return pageModel.itemsOf(page); }
 
 console.log('state.test.js');
 
@@ -81,12 +86,13 @@ test('saveState → loadState 往返无损（pages/dock/recent/settings/features
     features: { backup: { snapshots: [1, 2] } }
   };
   const saved = storage.saveState(state);
-  assert.strictEqual(saved.version, 3);
+  assert.strictEqual(saved.version, 4);
   const loaded = storage.loadState();
   // 系统功能由注册表保证必然存在（timer 会补到桌面第一页），比对其余数据往返无损
+  // 只比对页内内容（旧输入没有页级字段），页对象外壳由迁移补齐
   const stripSystem = function (list) {
     return JSON.parse(JSON.stringify(list)).map(function (page) {
-      return (page || []).filter(function (it) { return !systemFeatures.isSystem(it && it.id); });
+      return itemsOf(page).filter(function (it) { return !systemFeatures.isSystem(it && it.id); });
     });
   };
   const dockNoSystem = function (list) {
@@ -125,7 +131,7 @@ test('全局无重复 id / name（含文件夹 children 与 Dock）', function (
   const state = storage.loadState(); // 首次安装：默认数据 + 迁移
   const entries = [];
   state.pages.forEach(function (page) {
-    page.forEach(function (item) {
+    itemsOf(page).forEach(function (item) {
       entries.push(item);
       if (item.type === 'folder') (item.children || []).forEach(function (c) { entries.push(c); });
     });
@@ -137,7 +143,7 @@ test('全局无重复 id / name（含文件夹 children 与 Dock）', function (
   assert.strictEqual(new Set(names).size, names.length, '存在重复 name');
 });
 
-test('迁移链完整执行：v1→v2→v3，Dock 从旧 id 列表迁移且不重复桌面', function () {
+test('迁移链完整执行：v1→v2→v3→v4，Dock 从旧 id 列表迁移且不重复桌面', function () {
   resetStore();
   const legacy = {
     version: 1,
@@ -152,9 +158,11 @@ test('迁移链完整执行：v1→v2→v3，Dock 从旧 id 列表迁移且不�
   };
   const result = migrator.migrate(legacy);
   const desktopIds = [];
-  result.pages.forEach(function (p) { p.forEach(function (i) { desktopIds.push(i.id); }); });
+  result.pages.forEach(function (p) { itemsOf(p).forEach(function (i) { desktopIds.push(i.id); }); });
   const dockIds = result.dock.map(function (i) { return i.id; });
-  assert.strictEqual(result.version, 3);
+  assert.strictEqual(result.version, 4);
+  assert.ok(result.pages.every(function (p) { return typeof p.id === 'string' && p.id; }), '每页都应有稳定 id');
+  assert.deepStrictEqual(result.pages.map(function (p) { return p.name; }), ['桌面1'], '旧数据升级后应有默认名称');
   assert.deepStrictEqual(dockIds, ['qqmusic', 'music', 'ledger', 'settings']);
   dockIds.forEach(function (id) {
     assert.strictEqual(desktopIds.indexOf(id), -1, 'Dock 图标 ' + id + ' 不应残留在桌面');
@@ -181,7 +189,7 @@ test('设置图标 4 种重复场景均全局恰好 1 个', function () {
     });
     let count = 0;
     result.pages.forEach(function (page) {
-      page.forEach(function (item) {
+      itemsOf(page).forEach(function (item) {
         if (item.id === 'settings') count++;
         if (item.type === 'folder') (item.children || []).forEach(function (c) { if (c.id === 'settings') count++; });
       });
@@ -216,7 +224,7 @@ test('导出 JSON 含 features 字段（含未知未来功能数据）', functio
   const json = storage.exportState(state);
   const payload = JSON.parse(json);
   assert.strictEqual(payload.app, 'miniprogram-manager');
-  assert.strictEqual(payload.version, 3);
+  assert.strictEqual(payload.version, 4);
   assert.ok(payload.exportedAt);
   assert.deepStrictEqual(payload.state.features.futureClock, { city: 'Shenzhen', alarms: [1, 2, 3] });
   // 往返后未来功能数据不丢
@@ -236,7 +244,7 @@ test('存储优先级：权威 key 存在时以 home_state_v3 为准', function 
   global.wx.setStorageSync(storage.STATE_KEY, authoritative);
   global.wx.setStorageSync(storage.LEGACY_KEYS.theme, 'dark');
   const loaded = storage.loadState();
-  assert.ok(loaded.pages[0].some(function (it) { return it.id === 'new'; }), '权威项应保留');
+  assert.ok(itemsOf(loaded.pages[0]).some(function (it) { return it.id === 'new'; }), '权威项应保留');
   assert.strictEqual(loaded.settings.theme, 'light', '主题应以权威 key 为准');
 });
 
@@ -557,5 +565,160 @@ test('阶段四 4.3：快照列表随 storage 序列化完整往返', function (
 });
 
 skip('确认弹窗属 UI 行为，放入真机验收（导出/导入二次确认不在此测）');
+
+// 回归（2026-12-02）：文件夹 children 的增删改必须能落盘。
+// 旧实现里 sync() 用 data.children 重建 item.children，而页面/拖拽改的是 children，
+// 结果「从文件夹拖出图标」下次保存时子项又被塞回文件夹，桌面出现同名重复图标。
+test('回归：文件夹内 children 的删除 / 排序 / 新增都应保留，且不产生同名重复', function () {
+  resetStore();
+  const appItem = require('../src/model/app-item.js');
+  const base = {
+    version: 3,
+    pages: [[
+      { id: 'f1', type: 'folder', name: '工具', children: [
+        { id: 'a1', type: 'app', name: '便签', appid: 'wx1', demo: true },
+        { id: 'a2', type: 'app', name: '日历', appid: 'wx2', demo: true },
+        { id: 'a3', type: 'app', name: '天气', appid: 'wx3', demo: true }
+      ] },
+      { id: 'x1', type: 'app', name: '计算器', appid: 'wx4', demo: true }
+    ]],
+    dock: [], recent: [], settings: { theme: 'dark' }, features: {}
+  };
+  // 先落一次盘：此时 items 同时有 children 与 data.children 两套
+  const state = storage.saveState(base);
+  const folder = itemsOf(state.pages[0]).filter(function (it) { return it.type === 'folder'; })[0];
+
+  // ① 删除
+  folder.children.splice(1, 1);
+  let saved = storage.saveState(state);
+  let f = itemsOf(saved.pages[0]).filter(function (it) { return it.type === 'folder'; })[0];
+  assert.deepStrictEqual(f.children.map(function (c) { return c.name; }), ['便签', '天气'], '删除应保留');
+
+  // ② 排序
+  f.children.reverse();
+  saved = storage.saveState(saved);
+  f = itemsOf(saved.pages[0]).filter(function (it) { return it.type === 'folder'; })[0];
+  assert.deepStrictEqual(f.children.map(function (c) { return c.name; }), ['天气', '便签'], '排序应保留');
+
+  // ③ 新增（模拟把桌面图标拖进文件夹：页面上摘掉 + 放进 children）
+  const pageItems = itemsOf(saved.pages[0]);
+  const calc = pageItems.filter(function (it) { return it.id === 'x1'; })[0];
+  saved.pages[0].items = pageItems.filter(function (it) { return it.id !== 'x1'; });
+  f.children = f.children.concat([calc]);
+  saved = storage.saveState(saved);
+  f = itemsOf(saved.pages[0]).filter(function (it) { return it.type === 'folder'; })[0];
+  assert.deepStrictEqual(f.children.map(function (c) { return c.name; }), ['天气', '便签', '计算器'], '新增应保留');
+
+  // ④ 名称唯一：桌面 + 文件夹展开后不得重名
+  const flat = [];
+  saved.pages.forEach(function (page) {
+    itemsOf(page).forEach(function (it) {
+      if (it.type === 'folder') (it.children || []).forEach(function (c) { flat.push(c.name); });
+      else flat.push(it.name);
+    });
+  });
+  const dup = flat.filter(function (n, i) { return flat.indexOf(n) !== i; });
+  assert.deepStrictEqual(dup, [], '不应出现同名图标');
+
+  // ⑤ 权威字段与镜像字段应共用同一数组，避免以后再分叉
+  assert.strictEqual(f.children, f.data.children, 'children 与 data.children 应为同一引用');
+});
+
+// ---------- v4：桌面名称 ----------
+
+test('v4 迁移：旧二维数组升级为页对象，补稳定 id 与「桌面N」名称', function () {
+  resetStore();
+  const migrated = migrator.migrate({
+    version: 3,
+    pages: [
+      [{ id: 'a', type: 'app', name: 'A' }],
+      [{ id: 'b', type: 'app', name: 'B' }]
+    ],
+    dock: [], recent: [], settings: { theme: 'dark' }, features: {}
+  });
+  assert.strictEqual(migrated.version, 4);
+  assert.strictEqual(migrated.pages.length, 2);
+  assert.deepStrictEqual(migrated.pages.map(function (p) { return p.name; }), ['桌面1', '桌面2']);
+  const ids = migrated.pages.map(function (p) { return p.id; });
+  assert.ok(ids[0] && ids[1] && ids[0] !== ids[1], '每页应有唯一稳定 id');
+  assert.deepStrictEqual(itemsOf(migrated.pages[1]).map(function (i) { return i.id; }), ['b']);
+});
+
+test('v4 迁移幂等：重复迁移不改动已有页 id 与名称（含空名）', function () {
+  resetStore();
+  const first = migrator.migrate({
+    version: 3, pages: [[{ id: 'a', type: 'app', name: 'A' }]],
+    dock: [], recent: [], settings: { theme: 'dark' }, features: {}
+  });
+  first.pages[0].name = '';            // 用户清空名称
+  first.pages.push(pageModel.create([{ id: 'b', type: 'app', name: 'B' }], { name: '工作' }));
+  const second = migrator.migrate(first);
+  assert.strictEqual(second.pages.length, 2);
+  assert.strictEqual(second.pages[0].id, first.pages[0].id, 'id 不应改变');
+  assert.strictEqual(second.pages[0].name, '', '空名不应被回填');
+  assert.strictEqual(second.pages[1].name, '工作', '自定义名不应被覆盖');
+});
+
+test('桌面名称随页走：删掉中间页后，后面的页带着自己的名字上移', function () {
+  resetStore();
+  const state = {
+    version: 4,
+    pages: [
+      pageModel.create([{ id: 'a', type: 'app', name: 'A' }], { name: '第一屏' }),
+      pageModel.create([{ id: 'b', type: 'app', name: 'B' }], { name: '第二屏' }),
+      pageModel.create([{ id: 'c', type: 'app', name: 'C' }], { name: '第三屏' })
+    ],
+    dock: [], recent: [], settings: { theme: 'dark' }, features: {}
+  };
+  // 模拟“桌面清空后自动移除该页”：删掉中间页
+  state.pages.splice(1, 1);
+  const saved = storage.saveState(state);
+  assert.deepStrictEqual(saved.pages.map(function (p) { return p.name; }), ['第一屏', '第三屏']);
+  assert.deepStrictEqual(itemsOf(saved.pages[1]).map(function (i) { return i.id; }), ['c'], '名称应跟着自己的页走');
+});
+
+test('桌面名称唯一：重名判冲突、排除自身、空名不参与校验', function () {
+  const pages = [
+    pageModel.create([], { name: '桌面1' }),
+    pageModel.create([], { name: '工作' }),
+    pageModel.create([], { name: '' })
+  ];
+  assert.strictEqual(names.pageNameExists('桌面1', null, pages), true);
+  assert.strictEqual(names.pageNameExists('工作', pages[1].id, pages), false, '改自己不算冲突');
+  assert.strictEqual(names.pageNameExists('不存在', null, pages), false);
+  assert.strictEqual(names.pageNameExists('', null, pages), false, '空名不参与唯一性校验');
+  assert.strictEqual(names.pageNameExists('   ', null, pages), false, '纯空格按空名处理');
+});
+
+test('桌面名称随导出/导入（备份恢复）往返不丢', function () {
+  resetStore();
+  const state = {
+    version: 4,
+    pages: [
+      pageModel.create([{ id: 'a', type: 'app', name: 'A' }], { name: '工作' }),
+      pageModel.create([{ id: 'b', type: 'app', name: 'B' }], { name: '' })
+    ],
+    dock: [], recent: [], settings: { theme: 'dark' }, features: {}
+  };
+  const saved = storage.saveState(state);
+  const text = storage.exportState(saved);
+  resetStore();
+  const imported = storage.importState(text, null);
+  assert.strictEqual(imported.ok, true);
+  assert.deepStrictEqual(imported.state.pages.map(function (p) { return p.name; }), ['工作', '']);
+  assert.strictEqual(imported.state.pages[0].id, saved.pages[0].id, '恢复后页 id 不变');
+});
+
+test('v4 兼容：旧版本代码读到的旧 key 仍是二维数组（回退不炸）', function () {
+  resetStore();
+  storage.saveState({
+    version: 4,
+    pages: [pageModel.create([{ id: 'a', type: 'app', name: 'A' }], { name: '工作' })],
+    dock: [], recent: [], settings: { theme: 'dark' }, features: {}
+  });
+  const legacyPages = global.wx.getStorageSync(storage.LEGACY_KEYS.pages);
+  assert.ok(Array.isArray(legacyPages) && Array.isArray(legacyPages[0]), '旧 key 应为二维数组');
+  assert.strictEqual(legacyPages[0][0].id, 'a');
+});
 
 console.log('\n汇总: PASS=' + passed + '  SKIP=' + skipped + '  FAIL=' + failed);

@@ -33,9 +33,24 @@
       easing-function="linear"
       duration="200"
     >
-      <swiper-item wx:for="{{pages}}" wx:for-item="page" wx:for-index="pageIndex" wx:key="*this">
+      <swiper-item wx:for="{{pages}}" wx:for-item="page" wx:for-index="pageIndex" wx:key="id">
+        <view class="home-page {{pageIndex === currentPage ? 'home-page-active' : ''}}">
+        <!-- 桌面名称：位于图标上方同一水平带，居中；编辑态点击直接改，不弹窗 -->
+        <view class="page-name-row">
+          <input
+            wx:if="{{editing && pageIndex === currentPage}}"
+            class="page-name-input"
+            value="{{page.name}}"
+            data-index="{{pageIndex}}"
+            confirm-type="done"
+            bindblur="onPageNameBlur"
+            bindconfirm="onPageNameBlur"
+            aria-label="桌面名称"
+          />
+          <text wx:elif="{{page.name}}" class="page-name-text">{{page.name}}</text>
+        </view>
         <view
-          class="grid home-page {{pageIndex === currentPage ? 'home-page-active' : ''}}"
+          class="grid page-grid"
           bindlongpress="onGridLongPress"
           bindtap="onGridTap"
           bindtouchstart="onHomeTouchStart"
@@ -43,14 +58,15 @@
           bindtouchcancel="onHomeTouchCancel"
         >
           <block
-            wx:for="{{dragging && previewPage && pageIndex === currentPage ? previewPage : page}}"
+            wx:for="{{dragging && previewPage && pageIndex === currentPage ? previewPage : page.items}}"
             wx:for-item="item"
             wx:for-index="index"
             wx:key="id"
           >
-          <!-- 文章：纯 tap 分支（无 touchmove/touchend 兜底，保证微信点击态），保留长按进编辑态 -->
+          <!-- 文章：仅在非编辑态走纯 tap 分支（保微信点击态、长按进编辑态）。
+               编辑态必须落到下面的通用分支，否则没有 touchmove，文章图标拖不动。 -->
           <view
-            wx:if="{{item.kind === 'article'}}"
+            wx:if="{{item.kind === 'article' && !editing}}"
             class="app-item {{editing ? 'jiggling' : ''}}"
             hover-class="app-item-hover"
             hover-stay-time="80"
@@ -124,6 +140,7 @@
             <text class="app-name">{{item.name}}</text>
           </view>
           </block>
+        </view>
         </view>
       </swiper-item>
     </swiper>
@@ -237,9 +254,9 @@
   <!-- 底部 Dock -->
   <view class="dock {{dockDrop ? 'dock-drop' : ''}}">
     <block wx:for="{{dragging && previewDock ? previewDock : dockApps}}" wx:key="id">
-    <!-- 文章：纯 tap 分支（无 touchmove/touchend 兜底），保留长按进编辑态 -->
+    <!-- 文章：仅在非编辑态走纯 tap 分支；编辑态交给通用分支才能拖出 Dock -->
     <view
-      wx:if="{{item.kind === 'article'}}"
+      wx:if="{{item.kind === 'article' && !editing}}"
       class="dock-item {{editing ? 'jiggling' : ''}}"
       hover-class="dock-item-hover"
       hover-stay-time="80"
@@ -340,9 +357,9 @@
         <swiper-item wx:for="{{folderPages}}" wx:for-item="page" wx:for-index="pageIndex" wx:key="*this">
           <view class="folder-grid {{folderCurrent === pageIndex ? 'folder-grid-active' : ''}}">
             <block wx:for="{{(dragging && previewFolder && folderCurrent === pageIndex) ? previewFolder : page}}" wx:for-item="child" wx:key="id">
-            <!-- 文章：纯 tap 分支（无 touchmove/touchend 兜底），保留长按进编辑态 -->
+            <!-- 文章：仅在非编辑态走纯 tap 分支；编辑态交给下面的通用分支才能拖动 -->
             <view
-              wx:if="{{child.kind === 'article'}}"
+              wx:if="{{child.kind === 'article' && !folderEditing}}"
               class="folder-item {{folderEditing ? 'jiggling' : ''}}"
               data-id="{{child.id}}"
               catchtap="onFolderItemTap"

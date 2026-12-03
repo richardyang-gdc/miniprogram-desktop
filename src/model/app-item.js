@@ -116,8 +116,15 @@ function sync(item) {
     if (has(data, k)) item[k] = data[k];
   });
   if (kind === 'folder') {
-    const children = Array.isArray(data.children) ? data.children : [];
-    item.children = children.map(sync);
+    // 页面 / 拖拽改的始终是扁平镜像 children（splice / concat / 整体替换），
+    // 若这里用 data.children 重建，改动会在下次 saveState 时被覆盖回去：
+    // 典型症状＝从文件夹拖出图标后，桌面有了新的一份、文件夹里那份却还在（同名重复）。
+    // 所以以 children 为源重建，并让两者共用同一数组，两个视图从此不会分叉。
+    const source = Array.isArray(item.children) ? item.children
+      : (Array.isArray(data.children) ? data.children : []);
+    const synced = source.map(sync);
+    item.children = synced;
+    data.children = synced;
   }
   if (kind === 'system') item.system = true;
 
@@ -130,6 +137,11 @@ function syncList(list) {
     if (Array.isArray(entry)) return entry.map(sync);
     return sync(entry);
   });
+}
+
+// 页内 items 同步（v4 的 pages 是页对象，items 直接传进来）
+function syncItems(items) {
+  return (Array.isArray(items) ? items : []).map(sync);
 }
 
 /**
@@ -193,6 +205,7 @@ module.exports = {
   validate: validate,
   sync: sync,
   syncList: syncList,
+  syncItems: syncItems,
   fromLegacy: fromLegacy,
   fromLegacyList: fromLegacyList,
   toLegacy: toLegacy,

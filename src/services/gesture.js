@@ -3,6 +3,8 @@
 // 只负责「手势识别 + 长按管理 + 翻页/搜索手势」；拖拽编排仍留在 index.js（3.2.3 抽到 drag.js）。
 // 行为与原 index.js 内联实现逐字等价，禁止顺手优化判定阈值。
 
+const pageModel = require('../model/page.js');
+
 const MOVE_TOLERANCE = 8;
 
 // 纯函数：从 touchstart 起点 + 当前 touch 判定滑动方向。
@@ -44,7 +46,7 @@ function onItemTouchStart(page, e) {
   page._dragTargetPage = page.data.currentPage;
   page._lastDragPoint = { x: touch.clientX, y: touch.clientY };
   // 让位排序基准：记录真实顺序，预览只在渲染层重排，不改真实数据
-  page._previewBase = (page.data.pages[page.data.currentPage] || []).slice();
+  page._previewBase = pageModel.itemsOf(page.data.pages[page.data.currentPage]).slice();
   page._previewPage = null;
   page._previewSlot = -1;
   page.measureRects();

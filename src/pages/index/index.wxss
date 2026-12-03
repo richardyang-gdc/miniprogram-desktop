@@ -131,6 +131,41 @@
 
 .home-page {
   height: 100%;
+  display: flex;
+  flex-direction: column;
+}
+
+/* 桌面名称行：与第一行图标同一水平带、居中。
+   高度 72rpx + 网格 padding-top 20rpx = 原来的 92rpx，图标起点完全不变。 */
+.page-name-row {
+  flex: 0 0 auto;
+  height: 72rpx;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  box-sizing: border-box;
+}
+
+.page-name-text,
+.page-name-input {
+  max-width: 420rpx;
+  font-size: 26rpx;
+  line-height: 1;
+  letter-spacing: 2rpx;
+  text-align: center;
+  color: rgba(245, 245, 248, 0.62);
+}
+
+/* 编辑态：直接用输入框，点上去就是光标，不弹窗 */
+.page-name-input {
+  height: 72rpx;
+  color: #F5F5F7;
+  background: transparent;
+}
+
+.home-page .page-grid {
+  flex: 1;
+  padding-top: 20rpx;
 }
 
 /* 每页 4 × 5，压缩行距以适配更多机型 */
@@ -1242,6 +1277,8 @@
   background: rgba(255, 255, 255, 0.85);
   border-color: rgba(95, 150, 120, 0.7);
 }
+.screen.theme-light .page-name-text,
+.screen.theme-light .page-name-input,
 .screen.theme-light .app-name,
 .screen.theme-light .dock-name,
 .screen.theme-light .empty,

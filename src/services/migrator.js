@@ -8,6 +8,7 @@
 
 const { APPS, HOME_PAGE_SIZE } = require('../utils/apps.js');
 const systemFeatures = require('../registry/system-features.js');
+const pageModel = require('../model/page.js');
 
 const REAL_APPS = {
   qqmusic: {
@@ -31,10 +32,11 @@ function chunk(list, size) {
   return pages.length ? pages : [[]];
 }
 
+// 兼容 v3 数组页与 v4 页对象
 function flatten(pages) {
   const result = [];
   (pages || []).forEach(function (page) {
-    (page || []).forEach(function (item) { result.push(item); });
+    pageModel.itemsOf(page).forEach(function (item) { result.push(item); });
   });
   return result;
 }
@@ -172,24 +174,45 @@ function v2to3(raw) {
   };
 }
 
-const STEPS = { 1: v1to2, 2: v2to3 };
+/**
+ * v3 → v4：pages 由「裸二维数组」升级为「页对象 + items」，页获得稳定 id 与名称。
+ * 具体包装由 migrate() 末尾的 pageModel.normalize 统一完成（v3/v4 都走同一条路），
+ * 这里只负责把版本号推进，避免同一段逻辑写两遍。
+ */
+function v3to4(raw) {
+  return Object.assign({}, raw, { version: 4 });
+}
+
+const STEPS = { 1: v1to2, 2: v2to3, 3: v3to4 };
+const STATE_VERSION = 4;
 
 /**
  * 迁移链：从 raw.version（默认 1）逐级升到 3。
  * 输入不改变；输出为完整 state（version:3）。
  */
 function migrate(raw) {
-  let current = Object.assign({}, raw, { version: raw && raw.version || 1 });
-  while (current.version < 3) {
+  let current = Object.assign({}, raw, { version: (raw && raw.version) || 1 });
+  while (current.version < STATE_VERSION) {
     const step = STEPS[current.version];
     if (!step) throw new Error('未定义的迁移步骤: version ' + current.version);
     current = step(current);
   }
-  // 已是 v3：仍做一次防御性规整（设置唯一、Dock ≤4），保证权威数据也自洽
-  const guarded = normalizeSettings(clone(current.pages || [[]]), clone(current.dock || []));
+  // 兼容读取：v3 数组页在这里被包成 v4 页对象（补 id 与「桌面N」名称）
+  const srcPages = pageModel.normalize(current.pages);
+  const dock = clone(current.dock || []);
+
+  // 防御性规整仍在 items 层面做（设置图标唯一、空文件夹清理、空页清理）。
+  // 注意：规整会原地改动 items 数组、也可能从外层删掉空页，因此下面按「数组引用」
+  // 把结果映射回页对象，保证 id 与名称跟着自己的页走，不会错位。
+  const guarded = normalizeSettings(srcPages.map(function (p) { return p.items; }), dock);
+  const pages = guarded.pages.map(function (items) {
+    const hit = srcPages.filter(function (p) { return p.items === items; })[0];
+    return hit || pageModel.create(items);
+  });
+
   return {
-    version: 3,
-    pages: guarded.pages,
+    version: STATE_VERSION,
+    pages: pages,
     dock: guarded.dock.slice(0, 4),
     recent: clone(current.recent || []),
     settings: Object.assign({ theme: 'dark' }, clone(current.settings || {})),
