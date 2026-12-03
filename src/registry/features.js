@@ -7,10 +7,12 @@
 
 const theme = require('../features/theme.js');
 const backup = require('../features/backup.js');
+const desktopInit = require('../features/desktop-init.js');
 
 const features = [
   theme,
-  backup
+  backup,
+  desktopInit
 ];
 
 function all() {

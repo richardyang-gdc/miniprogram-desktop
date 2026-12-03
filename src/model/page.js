@@ -30,11 +30,14 @@ function defaultName(index) {
  */
 function create(items, options) {
   const opts = options || {};
-  return {
+  const page = {
     id: opts.id || makeId(),
     name: typeof opts.name === 'string' ? opts.name : '',
     items: Array.isArray(items) ? items : []
   };
+  // 可选：出厂基线的桌面ID。老 v4 页没有该字段，按序号兼容，不重排。
+  if (opts.key !== undefined) page.key = opts.key;
+  return page;
 }
 
 // 判定“已经是 v4 页对象”
@@ -61,11 +64,14 @@ function normalize(pages) {
   for (let i = 0; i < list.length; i++) {
     const page = list[i];
     if (isPage(page)) {
-      out.push({
+      const normalized = {
         id: page.id || makeId(),
         name: typeof page.name === 'string' ? page.name : '',
         items: page.items
-      });
+      };
+      // 桌面ID 是可选元数据：老页没有就不补，有则原样保留
+      if (page.key !== undefined) normalized.key = page.key;
+      out.push(normalized);
     } else {
       // 旧结构：数组本身就是要保留的 items 引用（后续原地改动才能生效）
       out.push(create(Array.isArray(page) ? page : [], { name: defaultName(i) }));

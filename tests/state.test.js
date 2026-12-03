@@ -102,7 +102,17 @@ test('saveState → loadState 往返无损（pages/dock/recent/settings/features
   assert.deepStrictEqual(dockNoSystem(loaded.dock), dockNoSystem(state.dock));
   assert.deepStrictEqual(loaded.recent, state.recent);
   assert.strictEqual(loaded.settings.theme, 'light');
-  assert.deepStrictEqual(loaded.features, state.features);
+  // 出厂基线会在 features 写入自己的签名标记（R1 新能力，属无损扩展）；
+  // 与上面排除系统图标同理，排除该键后其余功能数据仍须与输入完全一致。
+  const stripInit = function (features) {
+    const out = Object.assign({}, features || {});
+    delete out['desktop-init'];
+    return out;
+  };
+  assert.deepStrictEqual(stripInit(loaded.features), stripInit(state.features));
+  assert.ok(loaded.features['desktop-init'] &&
+    typeof loaded.features['desktop-init'].signature === 'string',
+  'loadState 应写入出厂基线签名标记');
 });
 
 test('旧 key 双写完整：7 个 key 全部写入且 dock_ids_v1 一致', function () {
@@ -719,6 +729,403 @@ test('v4 兼容：旧版本代码读到的旧 key 仍是二维数组（回退不
   const legacyPages = global.wx.getStorageSync(storage.LEGACY_KEYS.pages);
   assert.ok(Array.isArray(legacyPages) && Array.isArray(legacyPages[0]), '旧 key 应为二维数组');
   assert.strictEqual(legacyPages[0][0].id, 'a');
+});
+
+// ---------- R1：出厂基线配置化 ----------
+const manifest = require('../src/model/manifest.js');
+const desktopInit = require('../src/services/desktop-init.js');
+const rawInitConfig = require('../src/config/desktop.init.js');
+
+function v4State(pages, dock, extra) {
+  return Object.assign({
+    version: 4, pages: pages, dock: dock, recent: [],
+    settings: { theme: 'dark' }, features: {}
+  }, extra || {});
+}
+
+function cloneConfig() { return JSON.parse(JSON.stringify(rawInitConfig)); }
+function validateMutated(mutate) {
+  const c = cloneConfig();
+  mutate(c);
+  return manifest.validate(c);
+}
+
+test('R1 出厂配置：一行一个图标，普通与系统混排，禁止 demo 占位', function () {
+  const m = manifest.load();
+  assert.strictEqual(m.ok, true, '当前配置必须校验通过：' + m.error);
+  assert.deepStrictEqual(m.desktops.map(function (d) { return d.id; }), [1, 2]);
+  const kinds = {};
+  m.icons.forEach(function (i) { kinds[i.kind] = (kinds[i.kind] || 0) + 1; });
+  assert.ok(kinds.miniapp >= 1 && kinds.system >= 1, '普通与系统图标应可写在同一数组');
+  m.icons.forEach(function (i) { assert.strictEqual(i.demo, false, i.id + ' 出厂不得是 demo'); });
+  m.icons.filter(function (i) { return i.kind === 'miniapp'; }).forEach(function (i) {
+    assert.ok(i.link || i.appid, i.id + ' 必须有有效链接或 AppID');
+  });
+  m.icons.filter(function (i) { return i.kind === 'system'; }).forEach(function (i) {
+    assert.strictEqual(i.link, '', i.id + ' 系统图标不需要链接');
+  });
+  assert.ok(typeof m.signature === 'string' && m.signature.length > 0);
+});
+
+test('R1 出厂配置：内容签名可复现，改任意字段即变化', function () {
+  const m = manifest.load();
+  assert.strictEqual(manifest.signatureOf(m.config), m.signature, '同内容签名须一致');
+  const c = JSON.parse(JSON.stringify(m.config));
+  c.icons[0].name = '改个名';
+  assert.notStrictEqual(manifest.signatureOf(c), m.signature, '改名后签名须变化');
+});
+
+test('R1 出厂配置：非法配置逐项被拦截（零副作用前提）', function () {
+  const cases = [
+    ['未注册系统功能不能凭空新增', function (c) {
+      c.icons.forEach(function (i) { if (i.id === 'timer') i.id = 'ghost'; });
+    }],
+    ['settings 不允许隐藏', function (c) {
+      c.icons.forEach(function (i) {
+        if (i.id === 'settings') { delete i.dock; i.visible = false; }
+      });
+    }],
+    ['miniapp 必须有 link 或 appid', function (c) {
+      c.icons.forEach(function (i) { if (i.id === 'qqmusic') { delete i.link; delete i.appid; } });
+    }],
+    ['禁止 demo 字段', function (c) {
+      c.icons.forEach(function (i) { if (i.id === 'qqmusic') i.demo = false; });
+    }],
+    ['全局 id 唯一', function (c) { c.icons[1].id = c.icons[0].id; }],
+    ['全局名称唯一（大小写不敏感）', function (c) { c.icons[1].name = c.icons[0].name.toUpperCase(); }],
+    ['桌面ID 必须已声明', function (c) { c.icons[0].desktop = 99; }],
+    ['归属必须三选一且只能一个', function (c) { c.icons[0].dock = true; }],
+    ['未指定归属', function (c) { delete c.icons[0].desktop; }],
+    ['Dock 最多 4 个', function (c) {
+      c.desktops = [{ id: 1, name: '桌面1' }];
+      c.icons = [];
+      for (let i = 0; i < 5; i++) {
+        c.icons.push({ id: 'd' + i, kind: 'miniapp', name: 'D' + i, dock: true, link: '#小程序://x/' + i });
+      }
+    }],
+    ['每页最多 20 个', function (c) {
+      c.desktops = [{ id: 1, name: '桌面1' }];
+      c.icons = [];
+      for (let i = 0; i < 21; i++) {
+        c.icons.push({ id: 'p' + i, kind: 'miniapp', name: 'P' + i, desktop: 1, link: '#小程序://x/' + i });
+      }
+    }],
+    ['系统图标未指定归属', function (c) {
+      c.icons.forEach(function (i) { if (i.id === 'timer') delete i.desktop; });
+    }],
+    ['未知 kind', function (c) { c.icons[0].kind = 'widget'; }]
+  ];
+  cases.forEach(function (pair) {
+    const r = validateMutated(pair[1]);
+    assert.strictEqual(r.ok, false, pair[0] + ' 应校验失败');
+    assert.ok(typeof r.error === 'string' && r.error.length > 0, pair[0] + ' 应给出明确错误');
+  });
+});
+
+test('R1 systemPolicy：settings 强制可见，配置未列出的功能隐藏，归属按配置', function () {
+  const m = manifest.load();
+  assert.strictEqual(m.systemPolicy.settings.visible, true);
+  assert.strictEqual(m.systemPolicy.settings.home, 'dock');
+  assert.strictEqual(m.systemPolicy.timer.visible, true);
+  assert.strictEqual(m.systemPolicy.timer.home, 'desktop');
+  // 桌面索引跟随配置，不写死「桌面2」：维护者改 desktop 不该挂测试
+  const timerCfg = m.config.icons.filter(function (i) { return i.id === 'timer'; })[0];
+  const timerIdx = m.config.desktops.map(function (d) { return d.id; })
+    .indexOf(timerCfg.placement.desktopId);
+  assert.strictEqual(m.systemPolicy.timer.desktopIndex, timerIdx);
+  // 配置里删掉 timer → 该功能不发布；settings 仍硬保证可见
+  const c = JSON.parse(JSON.stringify(m.config));
+  c.icons = c.icons.filter(function (i) { return i.id !== 'timer'; });
+  const p = manifest.systemPolicyOf(c);
+  assert.strictEqual(p.timer.visible, false, '发布配置未列出的系统功能应隐藏');
+  assert.strictEqual(p.settings.visible, true, 'settings 永不隐藏');
+});
+
+test('R1 full：清缓存后按配置全量建桌面（key/name/归属/无 demo）', function () {
+  resetStore();
+  const s = storage.loadState();
+  const m = manifest.load();
+  assert.strictEqual(s.pages.length, 2, '应按配置建 2 个桌面');
+  assert.deepStrictEqual(s.pages.map(function (p) { return p.key; }), [1, 2]);
+  assert.deepStrictEqual(s.pages.map(function (p) { return p.name; }), ['桌面1', '桌面2']);
+  const p1 = itemsOf(s.pages[0]).map(function (i) { return i.id; });
+  const p2 = itemsOf(s.pages[1]).map(function (i) { return i.id; });
+  assert.ok(p1.indexOf('qqmusic') > -1 && p1.indexOf('music') > -1, '普通图标应在桌面1');
+  const timerCfg = m.icons.filter(function (i) { return i.id === 'timer'; })[0];
+  const timerPage = m.desktops.map(function (d) { return d.id; })
+    .indexOf(timerCfg.placement.desktopId);
+  assert.ok(itemsOf(s.pages[timerPage]).some(function (i) { return i.id === 'timer'; }),
+    'timer 应落在配置声明的桌面');
+  assert.ok(s.dock.some(function (i) { return i.id === 'settings'; }), 'settings 应在 Dock');
+  const all = [];
+  s.pages.forEach(function (p) { itemsOf(p).forEach(function (i) { all.push(i); }); });
+  s.dock.forEach(function (i) { all.push(i); });
+  all.filter(function (i) { return !systemFeatures.isSystem(i.id); }).forEach(function (i) {
+    assert.notStrictEqual(i.demo, true, i.id + ' 不应是 demo 无效图标');
+    assert.ok((i.link || '').trim() || (i.appid || '').trim(), i.id + ' 不应是空链接');
+  });
+  // 代码里写死的 8 个占位/空链接图标不应出现在出厂桌面
+  ['read', 'video', 'ledger', 'note', 'calendar', 'calc', 'weather', 'album'].forEach(function (id) {
+    assert.strictEqual(all.some(function (i) { return i.id === id; }), false,
+      '占位图标不应出现: ' + id);
+  });
+  assert.strictEqual(s.features['desktop-init'].signature, m.signature);
+  assert.deepStrictEqual(s.features['desktop-init'].appliedIds.slice().sort(),
+    m.icons.map(function (i) { return i.id; }).sort());
+});
+
+test('R1 full 后旧 key 仍全部双写，real_apps_v1 保持 true', function () {
+  resetStore();
+  storage.loadState();
+  const keys = storage.LEGACY_KEYS;
+  Object.keys(keys).forEach(function (alias) {
+    assert.ok(Object.prototype.hasOwnProperty.call(global.wx._store, keys[alias]), '缺旧 key: ' + keys[alias]);
+  });
+  assert.strictEqual(global.wx.getStorageSync(keys.realApps), true);
+  const legacyPages = global.wx.getStorageSync(keys.pages);
+  assert.ok(Array.isArray(legacyPages) && Array.isArray(legacyPages[0]), '旧 key 应是二维数组');
+});
+
+test('R1 sync：老 v4 页无 key 按序号兼容、不重排、不改名称、不挪系统图标、不覆盖手填链接', function () {
+  resetStore();
+  const old = v4State([
+    pageModel.create([
+      { id: 'qqmusic', type: 'app', name: '我的QQ音乐', link: '#小程序://手填/abc', demo: false },
+      { id: 'timer', type: 'app', name: '极简定时', system: true },
+      { id: 'note', type: 'app', name: '便签', link: '#小程序://便签/x', demo: false }
+    ], { name: '自定义桌面' })
+  ], [
+    { id: 'settings', type: 'app', name: '设置', system: true }
+  ]);
+  storage.saveState(old);
+  const s = storage.loadState();
+  assert.strictEqual(s.pages.length, 1, '不应为配置里的桌面2 新建页（老桌面不重排）');
+  assert.strictEqual(s.pages[0].name, '自定义桌面', '名称不得被配置覆盖');
+  const ids = itemsOf(s.pages[0]).map(function (i) { return i.id; });
+  assert.strictEqual(ids[1], 'timer', 'timer 应留在用户放置的位置，不被 rebuild 到首位');
+  assert.ok(s.dock.some(function (i) { return i.id === 'settings'; }), 'settings 应留在 Dock 原位');
+  const qq = itemsOf(s.pages[0]).filter(function (i) { return i.id === 'qqmusic'; })[0];
+  assert.strictEqual(qq.link, '#小程序://手填/abc', '用户手填链接不得被覆盖');
+  assert.strictEqual(qq.name, '我的QQ音乐', '用户自定义名称不得被覆盖');
+  assert.ok(ids.indexOf('music') > -1, '配置里新增的普通图标应补齐');
+  assert.ok(ids.indexOf('note') > -1, '用户已有图标不得被删除');
+});
+
+test('R1 sync：appliedIds 防补回用户主动删掉的图标', function () {
+  resetStore();
+  const first = storage.loadState(); // full，appliedIds 记录全部
+  first.pages[0].items = itemsOf(first.pages[0]).filter(function (i) { return i.id !== 'music'; });
+  first.features['desktop-init'].signature = 'stale'; // 模拟配置改版触发 sync
+  storage.saveState(first);
+  const second = storage.loadState();
+  const ids = [];
+  second.pages.forEach(function (p) { itemsOf(p).forEach(function (i) { ids.push(i.id); }); });
+  second.dock.forEach(function (i) { ids.push(i.id); });
+  assert.strictEqual(ids.indexOf('music'), -1, 'appliedIds 已记录的图标不应补回');
+  assert.strictEqual(second.features['desktop-init'].signature, manifest.load().signature);
+});
+
+test('R1 sync：签名一致时引擎跳过，不改动数据也不刷新初始化标记', function () {
+  resetStore();
+  const first = storage.loadState();
+  const before = JSON.stringify(first.features['desktop-init']);
+  const second = storage.loadState();
+  assert.strictEqual(JSON.stringify(second.features['desktop-init']), before,
+    '同签名冷启动不应重复初始化');
+  // 既有空页清理可能收拢无图标的桌面（配置声明的桌面数不强制补齐），
+  // 但保留下来的页名称不得被改动。
+  assert.ok(second.pages.length <= first.pages.length, '不应新增页');
+  for (let i = 0; i < second.pages.length; i++) {
+    assert.strictEqual(second.pages[i].name, first.pages[i].name);
+  }
+});
+
+test('R1 位置保持：原来在 Dock 就 Dock、桌面就桌面，系统图标不被挪动', function () {
+  const policy = manifest.load().systemPolicy;
+  const pages = [[
+    { id: 'a', type: 'app' },
+    { id: 'settings', type: 'app', system: true },
+    { id: 'b', type: 'app' }
+  ]];
+  const dock = [{ id: 'timer', type: 'app', system: true }];
+  const out = systemFeatures.normalizeSystemFeatures(pages, dock, policy);
+  assert.strictEqual(out.pages[0].map(function (i) { return i.id; }).indexOf('settings'), 1,
+    'settings 应留在桌面原位，不被挪回 Dock');
+  assert.ok(out.dock.some(function (i) { return i.id === 'timer'; }), 'timer 应留在 Dock 原位');
+  assert.strictEqual(out.pages.length, 1, '不应新建桌面页');
+});
+
+test('R1 系统图标显隐：visible:false 连老桌面已有那份一并删除，settings 永不隐藏', function () {
+  const c = JSON.parse(JSON.stringify(manifest.load().config));
+  c.icons.forEach(function (i) { if (i.id === 'timer') i.placement = { type: 'hidden' }; });
+  const policy = manifest.systemPolicyOf(c);
+  assert.strictEqual(policy.timer.visible, false);
+  const pages = [
+    [{ id: 'a', type: 'app' }],
+    [{ id: 'timer', type: 'app', system: true }, { id: 'b', type: 'app' }]
+  ];
+  const dock = [
+    { id: 'timer', type: 'app', system: true },
+    { id: 'settings', type: 'app', system: true }
+  ];
+  const out = systemFeatures.normalizeSystemFeatures(pages, dock, policy);
+  let timerCount = 0;
+  out.pages.forEach(function (p) { (p || []).forEach(function (i) { if (i && i.id === 'timer') timerCount++; }); });
+  out.dock.forEach(function (i) { if (i && i.id === 'timer') timerCount++; });
+  assert.strictEqual(timerCount, 0, '隐藏的系统图标应全部删除（含老桌面已有那份）');
+  assert.ok(out.dock.some(function (i) { return i.id === 'settings'; }), 'settings 必须保留');
+  assert.ok(out.pages[1].some(function (i) { return i.id === 'b'; }), '其他图标不受影响');
+});
+
+test('R1 系统图标缺失补位：只落到已有页，不新建桌面页', function () {
+  const policy = manifest.load().systemPolicy;
+  const pages = [[{ id: 'a', type: 'app' }]]; // 只有 1 页，但配置声明了 2 个桌面
+  const out = systemFeatures.normalizeSystemFeatures(pages, [], policy);
+  assert.strictEqual(out.pages.length, 1, '不应为补系统图标新建桌面页');
+  const all = [];
+  out.pages.forEach(function (p) { p.forEach(function (i) { all.push(i.id); }); });
+  out.dock.forEach(function (i) { all.push(i.id); });
+  assert.ok(all.indexOf('settings') > -1);
+  assert.ok(all.indexOf('timer') > -1, '缺失的 timer 应补到已有页');
+});
+
+test('R1 零副作用：不传 policy 时归一化与迁移链保持原有行为', function () {
+  const out = systemFeatures.normalizeSystemFeatures([[{ id: 'a', type: 'app' }]], []);
+  const all = [];
+  out.pages.forEach(function (p) { p.forEach(function (i) { all.push(i.id); }); });
+  out.dock.forEach(function (i) { all.push(i.id); });
+  assert.ok(all.indexOf('settings') > -1 && all.indexOf('timer') > -1,
+    '原行为（含 timer rebuild 补位）须逐字保留');
+  const migrated = migrator.migrate({
+    version: 3, pages: [[{ id: 'z', type: 'app' }]], dock: [], recent: [],
+    settings: {}, features: {}
+  });
+  assert.strictEqual(migrated.version, 4);
+});
+
+test('R1 回归：timer 不再每次冷启动 rebuild 回第一页（发布后位置稳定）', function () {
+  resetStore();
+  const first = storage.loadState();
+  // 从配置发布的桌面里找到 timer，不写死页序号
+  let timer = null;
+  first.pages.forEach(function (p) {
+    const hit = itemsOf(p).filter(function (i) { return i.id === 'timer'; })[0];
+    if (hit) timer = hit;
+  });
+  assert.ok(timer, '配置应发布 timer');
+  // 把 timer 从原位置摘掉，插到第 1 页中间，模拟用户拖放
+  first.pages.forEach(function (p) {
+    p.items = itemsOf(p).filter(function (i) { return i.id !== 'timer'; });
+  });
+  first.pages[0].items.splice(1, 0, timer);
+  storage.saveState(first);
+  const second = storage.loadState();
+  assert.strictEqual(itemsOf(second.pages[0]).map(function (i) { return i.id; })[1], 'timer',
+    'timer 应停在用户拖放后的位置');
+});
+
+test('R1 备份恢复：desktop-init 数据随导出导入往返，恢复后签名提升为当前值', function () {
+  resetStore();
+  const state = storage.loadState();
+  const payload = JSON.parse(storage.exportState(state));
+  assert.ok(payload.state.features['desktop-init'], '快照应含出厂基线数据');
+  payload.state.features['desktop-init'].signature = 'old-signature'; // 模拟历史快照
+  resetStore();
+  const result = storage.importState(JSON.stringify(payload), null);
+  assert.strictEqual(result.ok, true);
+  assert.strictEqual(result.state.features['desktop-init'].signature, manifest.load().signature,
+    '恢复后签名应提升为当前配置，避免下次冷启动追加图标');
+  // 空页可能被既有清理逻辑收拢，按实际保留下来的页数断言名称与 key 往返
+  const beforeNames = payload.state.pages.map(function (p) { return p.name; });
+  const beforeKeys = payload.state.pages.map(function (p) { return p.key; });
+  assert.deepStrictEqual(result.state.pages.map(function (p) { return p.name; }),
+    beforeNames.slice(0, result.state.pages.length), '页名称应随导出导入往返保留');
+  assert.deepStrictEqual(result.state.pages.map(function (p) { return p.key; }),
+    beforeKeys.slice(0, result.state.pages.length), '页 key 应随导出导入往返保留');
+});
+
+test('R1 桌面名称 v4：sync 不改用户自定义名称与页 id', function () {
+  resetStore();
+  const p1 = pageModel.create([{ id: 'a', type: 'app', name: 'A' }], { name: '工作' });
+  const p2 = pageModel.create([{ id: 'b', type: 'app', name: 'B' }], { name: '' });
+  storage.saveState(v4State([p1, p2], []));
+  const loaded = storage.loadState();
+  assert.strictEqual(loaded.pages[0].name, '工作');
+  assert.strictEqual(loaded.pages[1].name, '', '空名不应被回填');
+  assert.strictEqual(loaded.pages[0].id, p1.id);
+  assert.strictEqual(loaded.pages[1].id, p2.id);
+});
+
+test('R1 Feature 注册：desktop-init 无 actions / settingsRows，设置面板按钮数不变', function () {
+  assert.deepStrictEqual(features.getActions().map(function (a) { return a.id; }),
+    ['backupSave', 'backupRestore'], '不得新增按钮');
+  const initFeature = require('../src/features/desktop-init.js');
+  assert.strictEqual(initFeature.id, 'desktop-init');
+  assert.deepStrictEqual(initFeature.actions, []);
+  assert.deepStrictEqual(initFeature.settingsRows, []);
+  assert.ok(features.all().some(function (f) { return f.id === 'desktop-init'; }));
+});
+
+test('R1 Feature hook：onStateLoad 防御规整 features 数据', function () {
+  const initFeature = require('../src/features/desktop-init.js');
+  const state = { features: { 'desktop-init': { signature: 123, appliedIds: ['a', 3, ''], lastInitAt: 'x' } } };
+  initFeature.hooks.onStateLoad(state);
+  assert.strictEqual(state.features['desktop-init'].signature, '');
+  assert.deepStrictEqual(state.features['desktop-init'].appliedIds, ['a']);
+  assert.strictEqual(state.features['desktop-init'].lastInitAt, 0);
+});
+
+test('R1 sync：配置新增其它桌面图标时只追加页，已有页顺序与内容不动', function () {
+  const custom = {
+    ok: true,
+    signature: 'sig-new-desktop',
+    desktops: [{ id: 1, name: '桌面1' }, { id: 2, name: '桌面2' }],
+    icons: [{
+      id: 'brandnew', kind: 'miniapp', name: '新应用',
+      placement: { type: 'desktop', desktopId: 2 },
+      link: '#小程序://新应用/x', appid: '', icon: '',
+      glyph: '新', from: '#A9C6B4', to: '#779F85', demo: false
+    }]
+  };
+  const state = v4State([
+    pageModel.create([{ id: 'old', type: 'app', name: '老图标' }], { name: '我的桌面' })
+  ], []);
+  const before = JSON.stringify(itemsOf(state.pages[0]));
+  const out = desktopInit.apply(state, custom, { mode: 'sync', signature: custom.signature });
+  assert.strictEqual(out.state.pages.length, 2, '应为配置声明的桌面2 追加一页');
+  assert.strictEqual(out.state.pages[0].name, '我的桌面', '已有页名称不动');
+  assert.strictEqual(JSON.stringify(itemsOf(out.state.pages[0])), before, '已有页内容不动');
+  assert.ok(itemsOf(out.state.pages[1]).some(function (i) { return i.id === 'brandnew'; }));
+});
+
+test('R1 端到端：老设备缺系统图标时经 loadState 补齐，且不新建桌面页', function () {
+  resetStore();
+  // 模拟一台从未铺过系统图标的老 v4 设备（只有普通图标，1 个桌面）
+  storage.saveState(v4State([
+    pageModel.create([{ id: 'only', type: 'app', name: '仅有', link: '#小程序://x', demo: false }],
+      { name: '老桌面' })
+  ], []));
+  const s = storage.loadState();
+  assert.strictEqual(s.pages.length, 1, '补系统图标不应新建桌面页');
+  assert.strictEqual(s.pages[0].name, '老桌面');
+  const all = [];
+  s.pages.forEach(function (p) { itemsOf(p).forEach(function (i) { all.push(i.id); }); });
+  s.dock.forEach(function (i) { all.push(i.id); });
+  assert.ok(all.indexOf('settings') > -1, 'settings 必须补齐且不可隐藏');
+  assert.ok(all.indexOf('timer') > -1, '配置发布的系统功能应补齐');
+  assert.ok(all.indexOf('qqmusic') > -1 && all.indexOf('music') > -1, '配置普通图标应补齐');
+  assert.ok(all.indexOf('only') > -1, '用户原有图标不得丢失');
+});
+
+test('R1 配置校验失败零副作用：policy 为空时引擎不启动、migrate 走原行为', function () {
+  const r = manifest.validate({ desktops: [], icons: [] });
+  assert.strictEqual(r.ok, false);
+  // 引擎对 ok:false 的 manifest 直接跳过，state 原样返回
+  const state = v4State([pageModel.create([{ id: 'a', type: 'app', name: 'A' }])], []);
+  const out = desktopInit.apply(state, { ok: false }, { mode: 'full', signature: 'x' });
+  assert.strictEqual(out.changed, false);
+  assert.strictEqual(out.state, state, '校验失败不应改动 state');
+  assert.strictEqual(state.features['desktop-init'], undefined);
 });
 
 console.log('\n汇总: PASS=' + passed + '  SKIP=' + skipped + '  FAIL=' + failed);

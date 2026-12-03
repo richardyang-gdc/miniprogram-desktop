@@ -113,8 +113,10 @@ function detachItem(pages, id) {
 }
 
 // 系统功能图标归一化：与 apps.js 共用同一份注册表驱动实现，避免两处漂移。
-function normalizeSettings(pages, dockItems) {
-  return systemFeatures.normalizeSystemFeatures(pages, dockItems);
+function normalizeSettings(pages, dockItems, policy) {
+  // policy 为空时注册表走原有行为（测试 / 回退路径逐字不变）；
+  // 由 storage.loadState 传入时按出厂配置决定系统图标显隐与位置。
+  return systemFeatures.normalizeSystemFeatures(pages, dockItems, policy);
 }
 
 /**
@@ -145,7 +147,7 @@ function v1to2(raw) {
  * v2 → v3：Dock 独立对象迁移（老数据 Dock 图标原本同时留在桌面，摘出来归 Dock 独占），
  * 设置图标全局唯一，空页/空文件夹清理，Dock 最多 4 个。
  */
-function v2to3(raw) {
+function v2to3(raw, policy) {
   let pages = clone(raw.pages || []);
   let dock = clone(raw.dock || []);
   let legacyDockIds = clone(raw.legacyDockIds || []);
@@ -161,7 +163,7 @@ function v2to3(raw) {
     });
   }
 
-  const normalized = normalizeSettings(pages, dock);
+  const normalized = normalizeSettings(pages, dock, policy);
   return {
     version: 3,
     pages: normalized.pages,
@@ -190,12 +192,12 @@ const STATE_VERSION = 4;
  * 迁移链：从 raw.version（默认 1）逐级升到 3。
  * 输入不改变；输出为完整 state（version:3）。
  */
-function migrate(raw) {
+function migrate(raw, policy) {
   let current = Object.assign({}, raw, { version: (raw && raw.version) || 1 });
   while (current.version < STATE_VERSION) {
     const step = STEPS[current.version];
     if (!step) throw new Error('未定义的迁移步骤: version ' + current.version);
-    current = step(current);
+    current = step(current, policy);
   }
   // 兼容读取：v3 数组页在这里被包成 v4 页对象（补 id 与「桌面N」名称）
   const srcPages = pageModel.normalize(current.pages);
@@ -204,7 +206,7 @@ function migrate(raw) {
   // 防御性规整仍在 items 层面做（设置图标唯一、空文件夹清理、空页清理）。
   // 注意：规整会原地改动 items 数组、也可能从外层删掉空页，因此下面按「数组引用」
   // 把结果映射回页对象，保证 id 与名称跟着自己的页走，不会错位。
-  const guarded = normalizeSettings(srcPages.map(function (p) { return p.items; }), dock);
+  const guarded = normalizeSettings(srcPages.map(function (p) { return p.items; }), dock, policy);
   const pages = guarded.pages.map(function (items) {
     const hit = srcPages.filter(function (p) { return p.items === items; })[0];
     return hit || pageModel.create(items);

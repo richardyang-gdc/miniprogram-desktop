@@ -5,11 +5,19 @@
  * 缺失/损坏才回退旧 key 并走 migrator。
  * 写入：每次 saveState 写 home_state_v3，同时用 toLegacy 把旧 key 双写为 legacy 结构，
  * 保证任何时候回退旧版本代码都能读到未变的数据。
+ *
+ * 出厂基线（R1）：loadState 是唯一读取入口，也是唯一初始化入口。
+ * 配置来自 config/desktop.init.js，经 model/manifest.js 校验/签名，
+ * 由 services/desktop-init.js 执行 full（首次安装）/ sync（发版增量）。
+ * 配置校验失败时 policy 传空、引擎不启动 → 零副作用、不白屏。
+ * 系统图标显隐经 migrator.migrate → system-features(policy) 生效。
  */
 
 const appItem = require('../model/app-item.js');
 const pageModel = require('../model/page.js');
 const migrator = require('../services/migrator.js');
+const manifest = require('../model/manifest.js');
+const desktopInit = require('./desktop-init.js');
 const { defaultLayout, DOCK_IDS } = require('../utils/apps.js');
 
 const STATE_KEY = 'home_state_v3';
@@ -64,6 +72,14 @@ function readLegacyRaw() {
   };
 }
 
+// 首次安装 / 清缓存：权威 key 与全部旧 key 都不存在。
+// 只有这种情况才按出厂配置全量铺桌面；已有数据的设备一律走增量 sync。
+function isFreshInstall() {
+  return !get(STATE_KEY) &&
+    !get(LEGACY_KEYS.pages) && !get(LEGACY_KEYS.layout) &&
+    !get(LEGACY_KEYS.dockItems) && !get(LEGACY_KEYS.dockIds);
+}
+
 // 页结构判定：v3 的裸数组与 v4 的页对象都算合法（v3 会走迁移升级）
 function isPageList(pages) {
   return Array.isArray(pages) && pages.length > 0 && pages.every(function (page) {
@@ -85,31 +101,45 @@ function isAuthoritative(state) {
  * 权威 key 合法 → 直接用；否则从旧 key 组装并迁移，落盘回权威 key。
  */
 function loadState() {
+  // 出厂配置：校验失败时 policy 为 undefined，migrate 走原有行为、引擎不启动（零副作用、不白屏）
+  const m = manifest.load();
+  const policy = m.ok ? m.systemPolicy : undefined;
   const raw = get(STATE_KEY);
+  let state = null;
+  let fresh = false;
+
   if (raw && typeof raw === 'object') {
     try {
       if (isAuthoritative(raw)) {
-        // 权威数据仍做防御性规整（设置唯一、Dock ≤4），主题以权威 key 为准
-        const guarded = migrator.migrate(raw);
-        guarded.settings.theme = guarded.settings.theme === 'light' ? 'light' : 'dark';
-        // 规整结果写回权威 key + 双写旧 key，保证回退版本任何时候都读到一致数据
-        saveState(guarded);
-        return guarded;
+        // 权威数据仍做防御性规整（设置唯一、Dock ≤4、系统图标按配置显隐），主题以权威 key 为准
+        state = migrator.migrate(raw, policy);
+        state.settings.theme = state.settings.theme === 'light' ? 'light' : 'dark';
       }
     } catch (e) {
-      // 损坏则回退旧 key
+      state = null; // 损坏则回退旧 key
     }
   }
 
-  const legacy = readLegacyRaw();
-  let state;
-  try {
-    state = migrator.migrate(legacy);
-  } catch (e) {
-    state = defaultState();
+  if (!state) {
+    fresh = isFreshInstall();
+    const legacy = readLegacyRaw();
+    try {
+      state = migrator.migrate(legacy, policy);
+    } catch (e) {
+      state = defaultState();
+    }
+    state.settings.theme = legacy.settings.theme;
   }
-  state.settings.theme = legacy.settings.theme;
-  // 迁移结果立即写回权威 key 与全部旧 key，避免每次冷启动重复迁移
+
+  // 出厂基线：首次安装/清缓存走 full 全量铺桌面；已有数据走 sync 增量（签名一致则跳过）
+  if (m.ok) {
+    state = desktopInit.apply(state, m, {
+      mode: fresh ? 'full' : 'sync',
+      signature: m.signature
+    }).state;
+  }
+
+  // 落盘权威 key + 双写全部旧 key（原有行为不变，保证任何时刻回退旧版本都能读到一致数据）
   saveState(state, { realAppsDone: true });
   return state;
 }
@@ -124,7 +154,10 @@ function saveState(state, options) {
   // 扁平镜像字段同步保留，WXML 与现有逻辑零改动。
   // v4：页是对象，items 单独 sync；id/name 原样保留（name 允许空串）
   const pages = pageModel.normalize(s.pages).map(function (page) {
-    return { id: page.id, name: page.name, items: appItem.syncItems(page.items) };
+    const out = { id: page.id, name: page.name, items: appItem.syncItems(page.items) };
+    // 出厂基线的桌面ID：可选元数据，老 v4 页没有就不写
+    if (page.key !== undefined) out.key = page.key;
+    return out;
   });
   const dock = appItem.syncList((s.dock || []).slice(0, 4));
   const recent = (s.recent || []).slice(0, 20);
@@ -189,11 +222,24 @@ function importState(text, currentState) {
     return { ok: false, error: '配置缺少桌面或 Dock 数据，导入已取消' };
   }
 
+  const m = manifest.load();
+  const policy = m.ok ? m.systemPolicy : undefined;
   let migrated;
   try {
-    migrated = migrator.migrate(Object.assign({}, incoming, { version: incoming.version || 1 }));
+    migrated = migrator.migrate(Object.assign({}, incoming, { version: incoming.version || 1 }), policy);
   } catch (e) {
     return { ok: false, error: '配置版本无法识别，导入已取消' };
+  }
+  // 恢复快照后把出厂基线签名提升为当前配置值：
+  // 保证「恢复到历史快照」所见即所得，不会被下一次冷启动的 sync 追加图标。
+  if (m.ok) {
+    migrated.features = migrated.features || {};
+    const prev = migrated.features[manifest.FEATURE_KEY] || {};
+    migrated.features[manifest.FEATURE_KEY] = {
+      signature: m.signature,
+      appliedIds: Array.isArray(prev.appliedIds) ? prev.appliedIds : [],
+      lastInitAt: Number(prev.lastInitAt) || Date.now()
+    };
   }
   // 校验通过后才落盘
   const saved = saveState(migrated, { realAppsDone: true });

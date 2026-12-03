@@ -9,8 +9,15 @@
  *   id          全局唯一标识，同时是图标 item.id
  *   name/icon/glyph/from/to   显示信息（用于内置图标补回与字段还原）
  *   launch(page, item)        唯一行为接口：各功能行为各不相同，由自身实现
- *   restore: 'keep' | 'rebuild'  缺位补回策略
- *   home: 'dock' | 'desktop'     补回位置
+ *   restore: 'keep' | 'rebuild'  缺位补回策略（无 policy 的原始路径使用）
+ *   home: 'dock' | 'desktop'     补回位置（无 policy 的原始路径使用）
+ *
+ * normalizeSystemFeatures(pages, dock, policy) 的两种模式：
+ *   - 不传 policy：保持原有 keep / rebuild / 补位语义（迁移测试与回退路径依赖），逐字不变。
+ *   - 传 policy（出厂基线配置驱动）：配置是系统图标「是否存在」的唯一来源，
+ *     visible:false 删全部副本；visible:true 保留用户当前位置、仅去重 + 字段还原，
+ *     缺失时补到已有页、绝不新建桌面页、绝不 rebuild 归位。settings 硬保证可见。
+ *     策略由 model/manifest.js 的 systemPolicyOf() 生成。
  *
  * 重要：本文件不 require 任何 feature / storage / model，
  * launch 只调 wx API 与 page 方法，避免循环依赖。
@@ -85,8 +92,9 @@ function makeItem(def) {
   };
 }
 
-function applyFields(item, def) {
-  item.name = def.name;
+function applyFields(item, def, displayName) {
+  // displayName 仅由出厂配置提供；不传时与原有行为一致（用注册表名称）
+  item.name = displayName || def.name;
   item.icon = def.icon;
   item.glyph = def.glyph;
   item.from = def.from;
@@ -161,12 +169,48 @@ function dedupeKeep(pagesArr, dock, id) {
  *
  * 输入原地修改，返回 { pages, dock }。
  */
-function normalizeSystemFeatures(pages, dockItems) {
+function normalizeSystemFeatures(pages, dockItems, policy) {
   const pagesArr = pages || [[]];
   const dock = dockItems || [];
   if (!pagesArr.length) pagesArr.push([]);
+  const usePolicy = !!policy && typeof policy === 'object';
 
   all().forEach(function (def) {
+    // ── 出厂配置驱动（由 storage.loadState / importState 传入 policy）──
+    // 配置是系统图标「是否存在」的唯一来源：
+    //   visible:false → 删除全部副本（含老桌面已有那份，用户要求「一并删」）
+    //   visible:true  → 保留用户当前位置与归属，仅去重 + 字段还原，绝不挪动 / rebuild；
+    //                   全局缺失时按配置补到「已有页」末尾（不新建页、不重排老桌面）
+    // settings 硬保证不隐藏。不传 policy 时（现有测试、回退路径）走下方原始行为，逐字不变。
+    if (usePolicy) {
+      const rule = policy[def.id];
+      const visible = def.id === 'settings' ? true : !!(rule && rule.visible);
+      if (!visible) {
+        removeAll(pagesArr, dock, def.id);
+        return;
+      }
+      const kept = dedupeKeep(pagesArr, dock, def.id);
+      if (kept) {
+        applyFields(kept, def, rule && rule.name);
+        return;
+      }
+      // 缺失补位：只落到已存在的页，绝不为了补图标新建桌面页
+      const item = makeItem(def);
+      applyFields(item, def, rule && rule.name);
+      // dock 已满时不能 push 第 5 个（末尾会被 splice(4) 截掉），settings 尤其不能消失
+      if (rule && rule.home === 'dock' && dock.length < 4) {
+        dock.push(item);
+      } else {
+        let idx = rule && typeof rule.desktopIndex === 'number' && rule.desktopIndex >= 0
+          ? rule.desktopIndex : 0;
+        if (idx >= pagesArr.length) idx = 0; // 目标桌面尚不存在 → 落到第一页
+        if (!pagesArr[idx]) pagesArr[idx] = [];
+        pagesArr[idx].push(item);
+      }
+      return;
+    }
+
+    // ── 以下为无 policy 的原始行为（rebuild / keep / 缺失补位），逐字保留 ──
     let item = null;
     if (def.restore === 'rebuild') {
       // 清掉全部旧副本（含旧版从「新增」创建的 timer），按 home 重建
