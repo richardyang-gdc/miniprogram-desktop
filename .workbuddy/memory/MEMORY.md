@@ -26,11 +26,13 @@
 
 ## 当前进度（换会话前必看）
 
-- 分支 `f/timer`；R1 `267b605`、R2 `9f016cf 重构代码增加出厂设置功能` 均已真机验收通过并提交（已推送 origin/f/timer），工作区干净；起点 tag `refactor-r-start`。
-- 2026-12-03 12:50：R2.5 已实现**未提交**——数据层占位图标一次性清理接入（严格保护 + 自动快照 + done 标记）、桌面2 新增 WorkBuddy；A/B/C/D 全绿（state 72/18）。工作区 5 改 1 新增，等真机验收。
-- 用户拍板：数据层清理**接入**；桌面2 出厂保留（放 WorkBuddy）；`resetLayout()`＝恢复出厂设置，**不开放给用户**（保持死代码、不新增按钮）。三项遗留决策已清零。
-- 下一步：R3 收尾总验收（任务 #94）→ 打 `refactor-r-done` + 更新基线快照；验收记录 R2 / R2.5 表结论与签署仍空白待用户勾选。
-- 验收细项与累积待验清单见 `doc/系统重构/验收记录.md`；每日进展见 `.workbuddy/memory/<日期>.md`。
+- 分支 `f/timer`；R1 `267b605`、R2 `9f016cf`、R2.5 `237dc17 refactor reset feature` 均已真机验收通过、手动提交并推送 origin/f/timer。
+- **2026-12-03 13:05：R3 收尾总验收完成，tag `refactor-r-done` 已打**（起点 `refactor-r-start`）。本轮无功能代码改动：全量 A/B/C/D 全绿（state 72 PASS/1 SKIP、geometry 18 PASS、25 个 JS 语法、WXML/WXSS 平衡），端到端 7 场景回归全过；`doc/系统重构/基线快照.md` 第 4/5/6 节按 R 轮后现状重写，`验收记录.md` 追加 R3 表。
+- **红线证据**：`git diff refactor-r-start..HEAD` → `index.wxml`/`index.wxss`/`pages/timer/**` 零改动，`linear`/`duration="200"` 仍在原行；旧 key 双写 7/7、`real_apps_v1=true`；设置面板仍只有「备份/恢复」2 个按钮。
+- 当前配置签名 `m6ocsak`（6 图标：qqmusic/music/wedevhelper@桌面1、workbuddy@桌面2、settings@Dock、timer@桌面1）；`app.json` 白名单仅 `wx32431e4d2e38cc7b`。
+- 用户拍板已全部落地：数据层清理**接入**；桌面2 出厂保留（放 WorkBuddy）；`resetLayout()`＝恢复出厂设置，**不开放给用户**（保持死代码、不新增按钮）。三项遗留决策已清零，无待办开发任务。
+- **唯二未提交**：本轮 4 个文档改动（基线快照、验收记录、MEMORY.md、今日日志）——按惯例由用户手动提交；`验收记录.md` R2 / R2.5 / R3 表结论与签署仍空白，按约定不代签，待用户勾选。
+- 验收细项与累积待验清单见 `doc/系统重构/验收记录.md`、`doc/定时器/验收记录.md`（累积项 1–66）；每日进展见 `.workbuddy/memory/<日期>.md`。
 
 ## 关键事实
 
