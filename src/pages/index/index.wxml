@@ -54,6 +54,7 @@
           bindlongpress="onGridLongPress"
           bindtap="onGridTap"
           bindtouchstart="onHomeTouchStart"
+          bindtouchmove="onHomeTouchMove"
           bindtouchend="onHomeTouchEnd"
           bindtouchcancel="onHomeTouchCancel"
         >
@@ -339,7 +340,7 @@
 
   <!-- 文件夹面板：iPhone 15 风格半透明毛玻璃竖向弹层 -->
   <view class="folder-mask overlay {{folder ? 'overlay-show' : 'overlay-hide'}} {{folderDragOut ? 'folder-drag-fade' : ''}}" bindtap="closeFolder">
-    <view wx:if="{{folder}}" class="folder-panel" catchtap="onFolderPanelTap" bindlongpress="onFolderPanelLongPress">
+    <view wx:if="{{folder}}" class="folder-panel" catchtap="onFolderPanelTap" bindlongpress="onFolderPanelLongPress" bindtouchstart="onFolderPanelTouchStart" bindtouchmove="onFolderPanelTouchMove" bindtouchcancel="onFolderPanelTouchCancel">
       <input
         class="folder-name-input"
         value="{{folder.name}}"

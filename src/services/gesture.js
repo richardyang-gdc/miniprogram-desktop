@@ -7,6 +7,21 @@ const pageModel = require('../model/page.js');
 
 const MOVE_TOLERANCE = 8;
 
+// ---------- 长按守卫（手势滑动后的长按不进编辑态） ----------
+// 每次触摸开始时清除；一旦判定为手势滑动（翻页/上下滑/拖动）即置位并取消长按定时器。
+// 长按真正触发前查询此标记：已滑动则跳过，确保「只有专门的长按才进入编辑模式」。
+// 放在手势层供 index.js / drag.js 共用，且便于纯逻辑测试。
+function resetGestureGuard(page) {
+  if (page) page._gestureSwipedInTouch = false;
+}
+function markGestureSwiped(page) {
+  if (page) page._gestureSwipedInTouch = true;
+  if (page && typeof page._cancelLongPress === 'function') page._cancelLongPress();
+}
+function isGestureSwiped(page) {
+  return !!(page && page._gestureSwipedInTouch);
+}
+
 // 纯函数：从 touchstart 起点 + 当前 touch 判定滑动方向。
 // horizontal(|dx|>=24 且 |dx|>|dy|*1.2) / up(dy<=-24) / down(dy>=24) / none
 // 判定顺序与重构前一致：horizontal → up → down。
@@ -71,7 +86,7 @@ function onItemTouchMove(page, e) {
     if (!page._itemDidLongPress && !start.swiped) {
       const swipe = detectSwipe(start, e);
       if (swipe === 'horizontal') {
-        page._cancelLongPress();
+        markGestureSwiped(page);
         start.swiped = true;
         const count = page.data.pages.length;
         const p = page.data.currentPage + (dx < 0 ? 1 : -1);
@@ -88,13 +103,13 @@ function onItemTouchMove(page, e) {
       }
       // 向上滑动：不响应；按满 1 秒后仍可任意方向移动
       if (swipe === 'up') {
-        page._cancelLongPress();
+        markGestureSwiped(page);
         start.swiped = true;
         return 'swallow';
       }
       // 向下滑动进入搜索仅限非编辑态
       if (swipe === 'down' && !page.data.editing) {
-        page._cancelLongPress();
+        markGestureSwiped(page);
         start.swiped = true;
         start.swipeDown = true;
         return 'search';
@@ -109,7 +124,7 @@ function onItemTouchMove(page, e) {
 
     start.moved = true;
     start.switchX = touch.clientX;
-    page._cancelLongPress();
+    markGestureSwiped(page);
     if (wx.vibrateShort) wx.vibrateShort({ type: 'light' });
   }
   return 'drag';
@@ -150,7 +165,7 @@ function onFolderItemTouchMove(page, e) {
     if (!page._folderItemDidLongPress && !s.swiped) {
       const swipe = detectSwipe(s, e);
       if (swipe === 'horizontal') {
-        page._cancelLongPress();
+        markGestureSwiped(page);
         s.swiped = true;
         const count = page.data.folderPages.length;
         const p = page.data.folderCurrent + (dx < 0 ? 1 : -1);
@@ -162,7 +177,7 @@ function onFolderItemTouchMove(page, e) {
       }
       // 向上滑动：不响应；按满 1 秒后仍可拖动
       if (swipe === 'up') {
-        page._cancelLongPress();
+        markGestureSwiped(page);
         s.swiped = true;
         return 'swallow';
       }
@@ -172,7 +187,7 @@ function onFolderItemTouchMove(page, e) {
     const minTime = page._folderItemDidLongPress ? 0 : 160;
     if (distance < minDistance || Date.now() - s.time < minTime) return 'none';
     s.moved = true;
-    page._cancelLongPress();
+    markGestureSwiped(page);
     if (wx.vibrateShort) wx.vibrateShort({ type: 'light' });
   }
   return 'drag';
@@ -181,6 +196,9 @@ function onFolderItemTouchMove(page, e) {
 module.exports = {
   MOVE_TOLERANCE: MOVE_TOLERANCE,
   detectSwipe: detectSwipe,
+  resetGestureGuard: resetGestureGuard,
+  markGestureSwiped: markGestureSwiped,
+  isGestureSwiped: isGestureSwiped,
   onItemTouchStart: onItemTouchStart,
   onItemTouchMove: onItemTouchMove,
   onItemTouchEnd: onItemTouchEnd,

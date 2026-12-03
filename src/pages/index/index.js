@@ -18,6 +18,7 @@ const systemFeatures = require('../../registry/system-features.js');
 const geometry = require('../../services/geometry.js');
 // @deprecated 阶段三 3.2.3：拖拽编排抽离到 drag.js，下方 touch 入口均为薄封装
 const drag = require('../../services/drag.js');
+const gesture = require('../../services/gesture.js');
 const pageModel = require('../../model/page.js');
 
 const MAX_DOCK = 4;
@@ -601,9 +602,26 @@ Page({
     this._homeSwipe = null;
   },
 
+  // 桌面空白处滑动：swiper 原生翻页手势，JS 侧这里只负责把本次触摸标记为"已滑动"，
+  // 使随后溯带的长按不再进入编辑态；不影响 swiper 自身的翻页（bindtouchmove 不拦截）。
+  onHomeTouchMove(e) {
+    const s = this._homeSwipe;
+    if (!s || s.swiped) return;
+    const t = e.touches && e.touches[0];
+    if (!t) return;
+    const dx = t.clientX - s.x;
+    const dy = t.clientY - s.y;
+    if (Math.abs(dx) >= gesture.MOVE_TOLERANCE || Math.abs(dy) >= gesture.MOVE_TOLERANCE) {
+      s.swiped = true;
+      gesture.markGestureSwiped(this);
+    }
+  },
+
   onSearchTouchStart(e) {
     const t = e.touches && e.touches[0];
     if (!t) return;
+    // 搜索页 grid 的原生 longpress 不走 _startLongPress，这里显式开启新触摸周期
+    gesture.resetGestureGuard(this);
     this._searchSwipe = { x: t.clientX, y: t.clientY, time: Date.now() };
   },
 
@@ -668,8 +686,12 @@ Page({
   // touchmove（拖动或翻页）与 touchend 都会取消，避免误触发。
   _startLongPress(fn) {
     this._cancelLongPress();
+    // 新的触摸周期：清除上一次的"已滑动"标记，保证专门的长按仍可进入编辑态
+    gesture.resetGestureGuard(this);
     this._longPressTimer = setTimeout(() => {
       this._longPressTimer = null;
+      // 手势滑动后的长按不进入编辑态（只有专门的长按才进入）
+      if (gesture.isGestureSwiped(this)) return;
       this._longPressFired = true;
       if (typeof fn === 'function') fn();
     }, 1000);
@@ -689,6 +711,8 @@ Page({
 
   // ---------- 编辑模式 ----------
   onGridLongPress() {
+    // 原生 bindlongpress / 定时器溯带的长按：滑动手势后不再进编辑态
+    if (gesture.isGestureSwiped(this)) return;
     if (this.data.dragging || this.data.searchOpen) return;
     if (wx.vibrateShort) wx.vibrateShort({ type: 'light' });
     this._editEnteredAt = Date.now();
@@ -1533,8 +1557,34 @@ Page({
     this.saveFolder();
   },
 
+  // 文件夹面板空白处：swiper 原生翻页手势。touchstart 开启新触摸周期，
+  // touchmove 把本次触摸标记为"已滑动"，避免翻页手势后溯带的长按误进编辑态。
+  onFolderPanelTouchStart(e) {
+    const t = e.touches && e.touches[0];
+    if (!t) return;
+    gesture.resetGestureGuard(this);
+    this._folderPanelSwipe = { x: t.clientX, y: t.clientY };
+  },
+  onFolderPanelTouchMove(e) {
+    const s = this._folderPanelSwipe;
+    if (!s || s.swiped) return;
+    const t = e.touches && e.touches[0];
+    if (!t) return;
+    const dx = t.clientX - s.x;
+    const dy = t.clientY - s.y;
+    if (Math.abs(dx) >= gesture.MOVE_TOLERANCE || Math.abs(dy) >= gesture.MOVE_TOLERANCE) {
+      s.swiped = true;
+      gesture.markGestureSwiped(this);
+    }
+  },
+  onFolderPanelTouchCancel() {
+    this._folderPanelSwipe = null;
+  },
+
   // 长按文件夹面板空白处：进入编辑态（桌面同步进入，保持与 iPhone 一致）
   onFolderPanelLongPress() {
+    // 滑动手势后的长按不进编辑态
+    if (gesture.isGestureSwiped(this)) return;
     // 长按图标已进入编辑，避免图标 longpress 冒泡到面板重复处理
     if (this.data.folderEditing) return;
     if (wx.vibrateShort) wx.vibrateShort({ type: 'light' });

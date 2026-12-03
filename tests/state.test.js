@@ -1375,4 +1375,76 @@ test('R2.5 sync：老设备升级后补 WorkBuddy 到桌面2，已有页不重�
   assert.ok(extra.indexOf('workbuddy') > -1, '新图标应出现在新增页');
 });
 
+// ---------- 手势滑动后长按守卫 ----------
+const gesture = require('../src/services/gesture.js');
+
+function makeGesturePage() {
+  return {
+    _gestureSwipedInTouch: undefined,
+    _cancelCount: 0,
+    _cancelLongPress: function () { this._cancelCount++; },
+    _startLongPress: function () { this._cancelLongPress(); },
+    data: {
+      currentPage: 0,
+      pages: [[{ id: 'a', type: 'app', name: 'A' }, { id: 'b', type: 'app', name: 'B' }]],
+      dock: [], folder: null, folderPages: [], folderCurrent: 0,
+      searchOpen: false, dragging: false
+    },
+    measureRects: function () {},
+    _flashDots: function () {},
+    setData: function (o, cb) { Object.assign(this.data, o); if (cb) cb(); }
+  };
+}
+
+test('手势守卫：reset 清标记、mark 置标记并取消长按', function () {
+  const p = makeGesturePage();
+  gesture.markGestureSwiped(p);
+  assert.strictEqual(gesture.isGestureSwiped(p), true, 'mark 后应为已滑动');
+  assert.strictEqual(p._cancelCount, 1, 'mark 应取消长按定时器');
+  gesture.resetGestureGuard(p);
+  assert.strictEqual(gesture.isGestureSwiped(p), false, 'reset 后应为未滑动');
+  assert.strictEqual(p._cancelCount, 1, 'reset 不应取消定时器');
+});
+
+test('手势守卫：桌面图标横滑翻页置位标记，随后长按被拦', function () {
+  const p = makeGesturePage();
+  gesture.onItemTouchStart(p, {
+    currentTarget: { dataset: { index: 0, id: 'a' } },
+    touches: [{ clientX: 100, clientY: 200 }]
+  });
+  assert.strictEqual(gesture.isGestureSwiped(p), false, 'touchstart 不应置位');
+  // 横向滑动超阈值 → 翻页手势
+  gesture.onItemTouchMove(p, { touches: [{ clientX: 160, clientY: 200 }] });
+  assert.strictEqual(gesture.isGestureSwiped(p), true, '横滑后应置位');
+  assert.strictEqual(gesture.onItemTouchMove(p, { touches: [{ clientX: 161, clientY: 200 }] }), 'none');
+  // 长按触发前查标记：已滑动则跳过
+  let entered = false;
+  if (!gesture.isGestureSwiped(p)) entered = true;
+  assert.strictEqual(entered, false, '滑动后不应进入编辑态');
+});
+
+test('手势守卫：专门长按（无滑动）不置位，可正常进入编辑态', function () {
+  const p = makeGesturePage();
+  gesture.onItemTouchStart(p, {
+    currentTarget: { dataset: { index: 0, id: 'a' } },
+    touches: [{ clientX: 100, clientY: 200 }]
+  });
+  // 仅微小抖动，未达阈值
+  gesture.onItemTouchMove(p, { touches: [{ clientX: 101, clientY: 201 }] });
+  assert.strictEqual(gesture.isGestureSwiped(p), false, '微小抖动不应置位');
+  let entered = false;
+  if (!gesture.isGestureSwiped(p)) entered = true;
+  assert.strictEqual(entered, true, '专门长按应可进入编辑态');
+});
+
+test('手势守卫：文件夹内图标横滑翻页也置位标记', function () {
+  const p = makeGesturePage();
+  p.data.folder = { id: 'f', name: '文件夹', children: [{ id: 'a', type: 'app' }] };
+  p.data.folderPages = [[{ id: 'a', type: 'app', name: 'A' }]];
+  p._folderDrag = { id: 'a', x: 100, y: 200, time: Date.now(), moved: false };
+  gesture.resetGestureGuard(p);
+  gesture.onFolderItemTouchMove(p, { touches: [{ clientX: 170, clientY: 200 }] });
+  assert.strictEqual(gesture.isGestureSwiped(p), true, '文件夹内横滑后应置位');
+});
+
 console.log('\n汇总: PASS=' + passed + '  SKIP=' + skipped + '  FAIL=' + failed);
