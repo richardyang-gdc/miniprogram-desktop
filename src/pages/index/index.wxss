@@ -150,6 +150,7 @@
 .page-name-input {
   max-width: 420rpx;
   font-size: 26rpx;
+  font-weight: 700;
   line-height: 1;
   letter-spacing: 2rpx;
   text-align: center;
@@ -175,7 +176,9 @@
 
 /* 下拉搜索页：复用 .grid 的 92rpx 顶部留白，图标位置与主屏一致 */
 .search-grid {
-  min-height: 100vh;
+  /* 顶部 72rpx 由 search-page 内的标题行承担，此处补 20rpx，合计与原 92rpx 相同，图标起点不变 */
+  padding-top: 20rpx;
+  min-height: calc(100vh - 72rpx);
 }
 
 /* 仿 iPhone：页码/搜索入口位于 Dock 上方 */

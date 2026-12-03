@@ -166,7 +166,12 @@
   </block>
 
   <!-- 下拉进入搜索：无关键词时按最近使用倒序平铺，有关键词时显示匹配结果 -->
-  <view wx:else class="grid search-grid" style="padding-bottom:{{keyboardHeight + 160}}px" bindlongpress="onGridLongPress" bindtap="onGridTap" bindtouchstart="onSearchTouchStart" bindtouchend="onSearchTouchEnd" bindtouchcancel="onSearchTouchCancel">
+  <view wx:else class="search-page">
+    <!-- 标题：与桌面名称同一水平带、同一文字样式（含粗体）；标题行始终占位，图标起点不变 -->
+    <view class="page-name-row">
+      <text class="page-name-text">{{keyword ? '搜索结果' : '最近使用'}}</text>
+    </view>
+    <view class="grid search-grid" style="padding-bottom:{{keyboardHeight + 160}}px" bindlongpress="onGridLongPress" bindtap="onGridTap" bindtouchstart="onSearchTouchStart" bindtouchend="onSearchTouchEnd" bindtouchcancel="onSearchTouchCancel">
       <view
         wx:for="{{visibleItems}}"
         wx:key="id"
@@ -203,6 +208,7 @@
         </view>
         <text class="app-name">{{item.name}}</text>
       </view>
+    </view>
   </view>
 
   <view wx:if="{{searchOpen && !visibleItems.length}}" class="empty">没有找到匹配的小程序</view>
