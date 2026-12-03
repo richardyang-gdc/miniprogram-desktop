@@ -52,8 +52,9 @@ function detachItem(pages, id) {
       }
     }
   }
+  // v4 页是对象 {id,name,items}，没有 length；统一走 itemsOf 判空（兼容 v3 裸数组）
   for (let p = pages.length - 1; p >= 0; p--) {
-    if (!pages[p].length && pages.length > 1) pages.splice(p, 1);
+    if (!pageModel.itemsOf(pages[p]).length && pages.length > 1) pages.splice(p, 1);
   }
   return removed;
 }

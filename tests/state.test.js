@@ -1629,4 +1629,40 @@ test('手势守卫：文件夹内图标横滑翻页也置位标记', function ()
   assert.strictEqual(gesture.isGestureSwiped(p), true, '文件夹内横滑后应置位');
 });
 
+test('detachItem：多 v4 桌面摘图标只清理空页，其余桌面不丢（拖拽移入 Dock 回归）', function () {
+  const apps = require('../src/utils/apps.js');
+  // 3 个桌面各有多枚图标，从第 2 桌面摘走一枚 → 3 个桌面都应保留
+  const pages = [
+    pageModel.create([{ id: 'a', type: 'app', name: 'A' }, { id: 'a2', type: 'app', name: 'A2' }], { name: '桌面1' }),
+    pageModel.create([{ id: 'b', type: 'app', name: 'B' }, { id: 'b2', type: 'app', name: 'B2' }], { name: '桌面2' }),
+    pageModel.create([{ id: 'c', type: 'app', name: 'C' }], { name: '桌面3' })
+  ];
+  const removed = apps.detachItem(pages, 'b');
+  assert.strictEqual(removed && removed.id, 'b', '应返回被摘除的图标');
+  assert.strictEqual(pages.length, 3, '非空桌面不得被误删');
+  assert.deepStrictEqual(pages.map(function (p) { return p.name; }), ['桌面1', '桌面2', '桌面3']);
+  assert.strictEqual(pageModel.itemsOf(pages[1]).length, 1, '桌面2 只剩 1 枚图标');
+});
+
+test('detachItem：摘空单个 v4 桌面仅删该空页；v3 裸数组行为不变', function () {
+  const apps = require('../src/utils/apps.js');
+  // v4：摘走桌面2 唯一图标 → 只删这个空页，其余保留
+  const v4 = [
+    pageModel.create([{ id: 'a', type: 'app', name: 'A' }], { name: '桌面1' }),
+    pageModel.create([{ id: 'b', type: 'app', name: 'B' }], { name: '桌面2' }),
+    pageModel.create([{ id: 'c', type: 'app', name: 'C' }], { name: '桌面3' })
+  ];
+  apps.detachItem(v4, 'b');
+  assert.strictEqual(v4.length, 2, '只删被摘空的页面');
+  assert.deepStrictEqual(v4.map(function (p) { return p.name; }), ['桌面1', '桌面3']);
+  // v3 裸数组：行为与旧版一致（空页清理）
+  const v3 = [
+    [{ id: 'a', type: 'app', name: 'A' }],
+    [{ id: 'b', type: 'app', name: 'B' }],
+    [{ id: 'c', type: 'app', name: 'C' }]
+  ];
+  apps.detachItem(v3, 'b');
+  assert.strictEqual(v3.length, 2, 'v3 裸数组空页清理行为不变');
+});
+
 console.log('\n汇总: PASS=' + passed + '  SKIP=' + skipped + '  FAIL=' + failed);
