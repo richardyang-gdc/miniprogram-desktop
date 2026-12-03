@@ -458,22 +458,17 @@
 }
 
 /* ---------- 退出按钮 ---------- */
-/* 顶部左侧胶囊按钮：仿微信小程序右上角默认按钮，灰底白图标 */
+/* 顶部左侧胶囊：与右侧系统胶囊同宽高，灰底白图标、中间分隔线 */
 .top-actions {
   position: fixed;
   left: 28rpx;
   z-index: 30;
   display: flex;
   flex-direction: row;
-  align-items: center;
-}
-
-.round-btn {
-  position: relative;
-  width: 58rpx;
-  height: 58rpx;
-  margin-right: 16rpx;
-  border-radius: 50%;
+  align-items: stretch;
+  box-sizing: border-box;
+  overflow: hidden;
+  border-radius: 999rpx;
   background: rgba(88, 88, 94, 0.28);
   backdrop-filter: blur(16rpx);
   -webkit-backdrop-filter: blur(16rpx);
@@ -481,8 +476,24 @@
   box-shadow: 0 4rpx 16rpx rgba(40, 40, 48, 0.10), inset 0 1rpx 2rpx rgba(255, 255, 255, 0.14);
 }
 
-.round-btn-hover {
+.capsule-btn {
+  position: relative;
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.capsule-btn-hover {
   background: rgba(88, 88, 94, 0.42);
+}
+
+.capsule-divider {
+  align-self: center;
+  width: 1rpx;
+  height: 40%;
+  background: rgba(255, 255, 255, 0.3);
 }
 
 /* 最小化图标：竖向排列的三个点，和浮窗「···」一致 */
@@ -1290,7 +1301,7 @@
 .screen.theme-light .action-cancel { color: #4C4C51; }
 .screen.theme-light .page-dot { background: rgba(90, 90, 100, 0.22); }
 .screen.theme-light .page-dot.active { background: rgba(80, 80, 88, 0.78); }
-.screen.theme-light .round-btn { border-color: rgba(255, 255, 255, 0.5); }
+.screen.theme-light .top-actions { border-color: rgba(255, 255, 255, 0.5); }
 .screen.theme-light .folder-mask,
 .screen.theme-light .guide-mask,
 .screen.theme-light .action-mask { background: rgba(30, 30, 36, 0.32); }

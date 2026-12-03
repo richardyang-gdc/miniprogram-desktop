@@ -2,16 +2,17 @@
   <!-- 顶部安全区占位（不显示状态栏内容） -->
   <view style="height:{{statusBarHeight}}px"></view>
 
-  <!-- 顶部左侧：最小化（仿微信胶囊灰底白图标）+ 新增小程序 -->
-  <view class="top-actions" style="top:{{actionTop}}px; left:{{actionLeft}}px">
-    <view class="round-btn" style="width:{{actionSize}}px; height:{{actionSize}}px" hover-class="round-btn-hover" bindtap="showExitGuide">
+  <!-- 顶部左侧：与右侧系统胶囊同尺寸的一体胶囊，⋮ + 分隔线 + ＋ -->
+  <view class="top-actions" style="top:{{actionTop}}px; left:{{actionLeft}}px; width:{{actionWidth}}px; height:{{actionSize}}px">
+    <view class="capsule-btn" hover-class="capsule-btn-hover" bindtap="showExitGuide">
       <view class="kebab-dots">
         <view class="kebab-dot"></view>
         <view class="kebab-dot"></view>
         <view class="kebab-dot"></view>
       </view>
     </view>
-    <view class="round-btn" style="width:{{actionSize}}px; height:{{actionSize}}px" hover-class="round-btn-hover" bindtap="openNewSetting">
+    <view class="capsule-divider"></view>
+    <view class="capsule-btn" hover-class="capsule-btn-hover" bindtap="openNewSetting">
       <view class="plus-icon-h"></view>
       <view class="plus-icon-v"></view>
     </view>

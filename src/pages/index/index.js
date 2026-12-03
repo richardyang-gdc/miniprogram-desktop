@@ -153,6 +153,7 @@ Page({
     // 左上角按钮按右上角微信胶囊的精确位置/高度动态对齐（单位 px）
     actionTop: 26,
     actionSize: 32,
+    actionWidth: 87,
     actionLeft: 14,
     homeHeight: 520,
     keyword: '',
@@ -237,12 +238,14 @@ Page({
     // 胶囊 top/height 随机型而变，硬编码 rpx 无法在所有设备上一致。
     let actionTop = statusBarHeight + 8;
     let actionSize = 32;
+    let actionWidth = 87;
     try {
       const menu = wx.getMenuButtonBoundingClientRect
         ? wx.getMenuButtonBoundingClientRect() : null;
       if (menu && menu.height > 0) {
         actionTop = menu.top;              // 与胶囊同一水平线
-        actionSize = menu.height;          // 高度完全一致（圆形直径 = 胶囊高）
+        actionSize = menu.height;          // 高度与系统胶囊完全一致
+        actionWidth = menu.width || 87;    // 宽度与系统胶囊完全一致
       }
     } catch (e) {}
     // 水平方向：左边距 ≈ 胶囊右边距，形成左右对称
@@ -260,6 +263,7 @@ Page({
       statusBarHeight: statusBarHeight,
       actionTop: actionTop,
       actionSize: actionSize,
+      actionWidth: actionWidth,
       actionLeft: actionLeft,
       pages: pages,
       items: items,
