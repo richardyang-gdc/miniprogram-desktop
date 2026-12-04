@@ -44,6 +44,31 @@ const HANDLERS = {
     },
     // 阶段二字段区仍用现有写死控件，fields 先留元数据供阶段四扩展
     fields: [],
+    // 阶段五：出厂配置的 kind 规则。manifest.js 只读此声明，不再硬编码 kind 分支。
+    // 错误文案放在 handler 内，逐字保留 manifest.js 原文案（等价重构红线）。
+    manifestRule: {
+      allow: true,
+      inFolder: true,
+      hidden: false,
+      hiddenError: function (index) {
+        return 'icons[' + index + '] 小程序图标不支持 visible:false（不发布请直接删掉该行）';
+      },
+      normalize: function (it, h) {
+        const link = typeof it.link === 'string' ? it.link.trim() : '';
+        const appid = typeof it.appid === 'string' ? it.appid.trim() : '';
+        if (!link && !appid) return h.fail('icons[' + h.index + '] 小程序图标必须有 link 或 appid');
+        const invisible = h.requireVisible();
+        if (invisible) return invisible;
+        return {
+          link: link,
+          appid: appid,
+          icon: typeof it.icon === 'string' ? it.icon : '',
+          glyph: typeof it.glyph === 'string' ? it.glyph : '应',
+          from: typeof it.from === 'string' ? it.from : '#A9C6B4',
+          to: typeof it.to === 'string' ? it.to : '#779F85'
+        };
+      }
+    },
     activate: function (item, ctx) {
       // 跳转在 launcher 内异步完成；闸门置位/解锁已在管线与 ctx.endJump 内接线。
       // 返回 launched：无论本地提示还是真实跳转，都由管线按 action 决定是否解锁。
@@ -72,6 +97,20 @@ const HANDLERS = {
     },
     validate: function () { return { ok: true }; },
     fields: [],
+    manifestRule: {
+      allow: true,
+      inFolder: false, // 系统功能不能放进文件夹（通用层按此拦截，文案逐字保留）
+      hidden: true,    // 允许 visible:false（未发布功能撤回）；settings 例外在下方校验
+      normalize: function (it, h) {
+        if (h.systemFeatures.ids().indexOf(h.id) === -1) {
+          return h.fail('icons[' + h.index + '] 系统功能 ' + h.id + ' 未在代码中注册，不能凭空新增');
+        }
+        if (h.id === 'settings' && h.placement.type === 'hidden') {
+          return h.fail('settings 不允许隐藏（设置面板唯一入口）');
+        }
+        return { link: '', appid: '' };
+      }
+    },
     activate: function (item, ctx) {
       const feature = systemFeatures.get(item.id);
       if (feature && typeof feature.launch === 'function') {
@@ -97,6 +136,26 @@ const HANDLERS = {
     },
     validate: function () { return { ok: true }; },
     fields: [],
+    manifestRule: {
+      allow: true,
+      inFolder: true, // 文件夹允许作为子项、可嵌套（与现状一致）
+      hidden: false,
+      hiddenError: function (index) {
+        return 'icons[' + index + '] 文件夹不支持 visible:false';
+      },
+      normalize: function (it, h) {
+        const invisible = h.requireVisible();
+        if (invisible) return invisible;
+        if (!Array.isArray(it.children)) return h.fail('icons[' + h.index + '].children 必须是数组');
+        const children = [];
+        for (let j = 0; j < it.children.length; j++) {
+          const r = h.normalizeChild(it.children[j], h.index + '.children[' + j + ']', h.id);
+          if (!r.ok) return r;
+          children.push(r.icon);
+        }
+        return { children: children };
+      }
+    },
     activate: function (item, ctx) {
       // 容器差异封装在 handler 内，管线不写死 kind === 'folder'。
       // container === 'folder'：文件夹内不允许嵌套，编辑态进设置，非编辑态无响应（保持原入口顺序）。
@@ -144,6 +203,27 @@ const HANDLERS = {
         '3 · 回到这里点「粘贴」，再点「完成」保存。'
       ]
     }],
+    manifestRule: {
+      allow: true,
+      inFolder: true,
+      hidden: false,
+      hiddenError: function (index) {
+        return 'icons[' + index + '] 文章图标不支持 visible:false（不发布请直接删掉该行）';
+      },
+      normalize: function (it, h) {
+        const url = typeof it.url === 'string' ? it.url.trim() : '';
+        if (!url) return h.fail('icons[' + h.index + '] 文章图标必须有 url');
+        const invisible = h.requireVisible();
+        if (invisible) return invisible;
+        return {
+          url: url,
+          icon: typeof it.icon === 'string' ? it.icon : '',
+          glyph: typeof it.glyph === 'string' ? it.glyph : '文',
+          from: typeof it.from === 'string' ? it.from : '#A6BBD0',
+          to: typeof it.to === 'string' ? it.to : '#718FA8'
+        };
+      }
+    },
     // 微信官方接口：基础库 3.4.8 起，可打开任意公众号文章
     activate: function (item, ctx) {
       const url = (item.url || item.link || (item.data && item.data.url) || '').trim();
@@ -195,6 +275,7 @@ const HANDLERS = {
     },
     validate: function () { return { ok: true }; },
     fields: [],
+    manifestRule: { allow: false },
     activate: function (item, ctx) {
       wx.showModal({
         title: '暂不支持',
@@ -228,6 +309,8 @@ const HANDLERS = {
     },
     validate: function () { return { ok: true }; },
     fields: [],
+    // 遗留兼容类型，不参与出厂配置（保持 ALLOWED_KINDS 拒绝结果不变）
+    manifestRule: { allow: false },
     activate: function (item, ctx) {
       // 遗留兼容：老数据残留的 timer 委派系统功能注册表，避免走空 handler。
       const feature = systemFeatures.get(item.id);
@@ -256,6 +339,7 @@ const HANDLERS = {
     },
     validate: function () { return { ok: false, error: '未知图标类型' }; },
     fields: [],
+    manifestRule: { allow: false },
     activate: function (item, ctx) {
       wx.showModal({
         title: '暂不支持',

@@ -2423,6 +2423,59 @@ test('短闸门：到期自动解锁，且 owner 比对防止误解除后续长�
   }
 });
 
+// ---------- 编辑态 Dock 连点修复（编辑态 settings 分支不得绕过闸门）----------
+// 根因：icon-action 的编辑态 editBehavior==='settings' 分支过去在闸门检查前直接 return，
+// miniapp/article 点击不检查 busy 也不置闸门，与 system（走闸门）混点时第二次照样生效。
+// 修复：闸门检查前移到所有 return 之前；编辑态 settings 用短闸门（本地面板，600ms 自动解锁）。
+test('编辑态 Dock 连点：内置 + 小程序两个顺序都只响应第一个（不双弹）', function () {
+  const effects = [];
+  const oldNav = global.wx.navigateToMiniProgram;
+  global.wx.navigateToMiniProgram = function (o) { effects.push('miniapp'); if (o.success) o.success({}); };
+  const oldST = global.setTimeout;
+  // 拦截短闸门定时器，避免测试进程挂起；到期回调按需手动触发
+  const timers = [];
+  global.setTimeout = function (fn, ms) { timers.push({ fn: fn, ms: ms }); return timers.length; };
+  try {
+    const mini = { id: 'm', kind: 'miniapp', name: '程', link: '#小程序://m/x' };
+    const settings = { id: 'settings', kind: 'system', name: '设置', system: true };
+
+    function mkEditPage() {
+      const p = makeGatePage();
+      p.data = { editing: true };
+      p.openSetting = function () { effects.push('openSetting'); };
+      p.openThemePanel = function () { effects.push('openThemePanel'); };
+      return p;
+    }
+
+    // 顺序一：先内置（system 短闸门）后小程序 → 小程序被拦
+    const p1 = mkEditPage();
+    const a1 = iconAction.activate(p1, settings, { container: 'dock', editing: true });
+    const a2 = iconAction.activate(p1, mini, { container: 'dock', editing: true });
+    assert.strictEqual(a1.action, 'system', '编辑态设置先点应打开');
+    assert.strictEqual(a2.action, 'busy', '编辑态设置后点小程序应被闸门丢弃');
+    assert.deepStrictEqual(effects, ['openThemePanel'], '只弹主题面板，不开图标设置面板');
+
+    // 顺序二：先小程序（编辑态 settings 短闸门）后内置 → 内置被拦
+    effects.length = 0;
+    const p2 = mkEditPage();
+    const b1 = iconAction.activate(p2, mini, { container: 'dock', editing: true });
+    const b2 = iconAction.activate(p2, settings, { container: 'dock', editing: true });
+    assert.strictEqual(b1.action, 'settings', '编辑态小程序先点应打开图标设置面板');
+    assert.strictEqual(b2.action, 'busy', '编辑态小程序后点设置应被闸门丢弃');
+    assert.deepStrictEqual(effects, ['openSetting'], '只开图标设置面板，不弹主题面板');
+
+    // 编辑态 settings 上的是 600ms 短闸门：到期后应能正常编辑下一个（不永久锁死）
+    assert.ok(timers.some(function (t) { return t.ms === 600; }), '编辑态 settings 应上 600ms 短闸门');
+    timers.forEach(function (t) { t.fn(); });
+    assert.strictEqual(p2._isJumping(), false, '短闸门到期后应解锁，正常编辑下一个图标不受影响');
+    const b3 = iconAction.activate(p2, settings, { container: 'dock', editing: true });
+    assert.strictEqual(b3.action, 'system', '到期后应能再次正常激活');
+  } finally {
+    global.wx.navigateToMiniProgram = oldNav;
+    global.setTimeout = oldST;
+  }
+});
+
 // ---------- 阶段 4：未知类型显式化（三类数据源）----------
 test('阶段4：显式未注册 kind 判 unknown；老数据/导入/出厂三类来源不受影响', function () {
   const manifest = require('../src/model/manifest.js');
@@ -2535,6 +2588,125 @@ test('阶段3：_activateItem 合并两入口差异，container 按来源精确�
   } finally {
     iconAction.activate = oldActivate;
   }
+});
+
+// ---------- 阶段 5：manifest 注册表化（等价重构）----------
+test('阶段5：manifest 零 kind 硬编码，规则全部来自 item-kinds 的 manifestRule', function () {
+  const fs = require('fs');
+  const path = require('path');
+  const src = fs.readFileSync(path.join(__dirname, '../src/model/manifest.js'), 'utf8');
+  // 通用层不得再出现 kind 白名单或 kind 分支（systemPolicyOf 的 kind==='system' 是系统策略，非校验分支）
+  assert.strictEqual(src.indexOf('ALLOWED_KINDS'), -1, 'manifest 不应再有 ALLOWED_KINDS');
+  assert.strictEqual(src.indexOf("it.kind === 'miniapp'"), -1, 'manifest 不应再硬编码 miniapp 分支');
+  assert.strictEqual(src.indexOf("it.kind === 'article'"), -1, 'manifest 不应再硬编码 article 分支');
+  assert.strictEqual(src.indexOf("it.kind === 'folder'"), -1, 'manifest 不应再硬编码 folder 分支');
+  assert.ok(src.indexOf('manifestRule') > -1, 'manifest 应改读 manifestRule');
+
+  const kinds = require('../src/registry/item-kinds.js');
+  ['miniapp', 'article', 'folder', 'system'].forEach(function (k) {
+    assert.strictEqual(kinds.get(k).manifestRule.allow, true, k + ' 应允许写入出厂配置');
+  });
+  ['widget', 'timer', 'unknown'].forEach(function (k) {
+    assert.strictEqual(kinds.get(k).manifestRule.allow, false, k + ' 不应写入出厂配置');
+  });
+  assert.strictEqual(kinds.get('folder').manifestRule.inFolder, true, '文件夹允许嵌套，防回归');
+  assert.strictEqual(kinds.get('system').manifestRule.inFolder, false, '系统功能不得入文件夹');
+});
+
+test('阶段5：注册表驱动——新增一个 kind 只改 item-kinds 即可被 manifest 接受', function () {
+  const kinds = require('../src/registry/item-kinds.js');
+  const m = require('../src/model/manifest.js');
+  const fakeKind = 'probe_kind_s5';
+  const fakeHandler = {
+    id: fakeKind,
+    manifestRule: {
+      allow: true,
+      inFolder: true,
+      hidden: false,
+      hiddenError: function (index) { return 'icons[' + index + '] 探针不支持 visible:false'; },
+      normalize: function (it, h) {
+        const invisible = h.requireVisible();
+        if (invisible) return invisible;
+        return { url: it.url, glyph: '探', from: '#000000', to: '#FFFFFF' };
+      }
+    }
+  };
+  kinds.HANDLERS[fakeKind] = fakeHandler;
+  try {
+    const cfg = {
+      desktops: [{ id: 1, name: 'D' }],
+      icons: [{ id: 'p', kind: fakeKind, name: '探针', desktop: 1, url: 'https://example.com' }]
+    };
+    const r = m.validate(cfg);
+    assert.strictEqual(r.ok, true, r.error || '新 kind 应在 manifest 零改动下被接受');
+    assert.strictEqual(r.config.icons[0].glyph, '探');
+    assert.strictEqual(r.config.icons[0].kind, fakeKind);
+    // 注册表里撤销后，同样配置立刻被拒（证明合法性确实来自注册表）
+    delete kinds.HANDLERS[fakeKind];
+    const r2 = m.validate(JSON.parse(JSON.stringify(cfg)));
+    assert.strictEqual(r2.ok, false, '撤销注册后应恢复拒绝');
+    assert.strictEqual(r2.error, 'icons[0].kind 仅支持 miniapp / system / article / folder');
+  } finally {
+    delete kinds.HANDLERS[fakeKind];
+  }
+});
+
+test('阶段5：错误文案逐字不变（与重构前基线一致）', function () {
+  const m = require('../src/model/manifest.js');
+  function base() {
+    return { desktops: [{ id: 1, name: 'D' }], icons: [{ id: 'a', kind: 'miniapp', name: 'A', desktop: 1, link: '#小程序://x' }] };
+  }
+  function errOf(mutate) { const c = base(); mutate(c); return m.validate(c).error; }
+  function hidden(kind, extra) {
+    return function (c) {
+      c.icons[0].kind = kind; delete c.icons[0].desktop; c.icons[0].visible = false;
+      Object.assign(c.icons[0], extra || {});
+    };
+  }
+  assert.strictEqual(errOf(function (c) { c.icons[0].kind = 'widget'; }),
+    'icons[0].kind 仅支持 miniapp / system / article / folder');
+  assert.strictEqual(errOf(function (c) { delete c.icons[0].link; }),
+    'icons[0] 小程序图标必须有 link 或 appid');
+  assert.strictEqual(errOf(hidden('miniapp', { link: '#小程序://x' })),
+    'icons[0] 小程序图标不支持 visible:false（不发布请直接删掉该行）');
+  assert.strictEqual(errOf(function (c) { c.icons[0].kind = 'article'; }),
+    'icons[0] 文章图标必须有 url');
+  assert.strictEqual(errOf(hidden('article', { url: 'https://mp.weixin.qq.com/s/x' })),
+    'icons[0] 文章图标不支持 visible:false（不发布请直接删掉该行）');
+  assert.strictEqual(errOf(hidden('folder', { children: [] })),
+    'icons[0] 文件夹不支持 visible:false');
+  assert.strictEqual(errOf(function (c) {
+    c.icons[0].kind = 'folder';
+    c.icons[0].children = [{ id: 's', kind: 'system', name: 'S' }];
+  }), 'icons[0.children[0]] 系统功能不能放在文件夹内');
+  assert.strictEqual(errOf(function (c) { c.icons[0].kind = 'system'; }),
+    'icons[0] 系统功能 a 未在代码中注册，不能凭空新增');
+  assert.strictEqual(errOf(hidden('system', { id: 'settings' })),
+    'settings 不允许隐藏（设置面板唯一入口）');
+});
+
+test('阶段5：归一化结果与签名不变（出厂配置字节级等价）', function () {
+  const m = require('../src/model/manifest.js');
+  const loaded = m.load();
+  assert.strictEqual(loaded.ok, true, loaded.error || '');
+  assert.strictEqual(loaded.signature, 'm902tls', '签名应逐字保持重构前值');
+  assert.strictEqual(m.signatureOf(loaded.config), loaded.signature);
+
+  // 文件夹嵌套仍合法（folder.inFolder=true 的防回归探针）
+  const nested = {
+    desktops: [{ id: 1, name: 'D' }],
+    icons: [{
+      id: 'f1', kind: 'folder', name: 'F1', desktop: 1,
+      children: [{
+        id: 'f2', kind: 'folder', name: 'F2',
+        children: [{ id: 'kid', kind: 'miniapp', name: 'Kid', link: '#小程序://kid' }]
+      }]
+    }]
+  };
+  const r = m.validate(nested);
+  assert.strictEqual(r.ok, true, r.error || '文件夹嵌套应保持合法');
+  assert.strictEqual(r.config.icons[0].children[0].children[0].placement.type, 'child');
+  assert.strictEqual(r.config.icons[0].children[0].children[0].placement.parentId, 'f2');
 });
 
 console.log('\n汇总: PASS=' + passed + '  SKIP=' + skipped + '  FAIL=' + failed);

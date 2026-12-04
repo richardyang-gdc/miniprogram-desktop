@@ -6,8 +6,9 @@
  *
  * 职责：
  * 1. detectKind → 取 handler（未注册 kind 用 unknown 空壳兜底）
- * 2. 编辑态路由：editBehavior==='settings' 的类型直接开设置面板（不写死 kind 名）
- * 3. 闸门：external 类型由 jump-gate 唯一置位；busy 丢弃、非 launched 立即解锁
+ * 2. 闸门：全仓唯一主人。所有可交互图标（含编辑态 settings 分支）先过闸门，
+ *    busy 丢弃、非 launched 立即解锁 —— 闸门检查必须在任何 return 分支之前。
+ * 3. 编辑态路由：editBehavior==='settings' 的类型开设置面板（不写死 kind 名）
  * 4. 适配器：把 page 方法包成 io 回调注入 handler，切断 item-kinds → launcher 循环依赖
  *
  * 不碰 WXML / drag.js / gesture.js / storage / onShow（onShow 的 _endJump 是生命周期解锁例外）。
@@ -34,27 +35,34 @@ function activate(page, item, ctx) {
   const cap = handler.capabilities || {};
 
   const isExternal = !!cap.external;
-  // 是否参与连点闸门：外跳类型（小程序/文章）+ 声明了 gateMs 的内置功能（设置/定时）。
-  // 拆出这个概念是为了让「内置↔外跳」混点共用同一闸门：先点谁都只响应第一个。
-  const isGated = isExternal || (typeof cap.gateMs === 'number' && cap.gateMs > 0);
+  // 是否参与连点闸门：外跳类型（小程序/文章）+ 声明了 gateMs 的内置功能（设置/定时）
+  // + 编辑态走 settings 路由的类型（小程序/文章等，点开会弹设置面板）。
+  // 关键修复：编辑态 settings 分支过去在闸门之前 return，绕过了闸门，导致编辑态
+  // Dock 连点「内置 + 小程序」时第二次照样生效、两个面板都弹。闸门检查必须前移到
+  // 任何 return 之前，让所有会弹面板/外跳的图标共用同一闸门：先点谁都只响应第一个。
+  // folder 既非 external 也无 gateMs、编辑态走 activate，仍保持原行为不参与闸门。
+  const editSettings = !!c.editing && cap.editBehavior === 'settings';
+  const isGated = isExternal || editSettings || (typeof cap.gateMs === 'number' && cap.gateMs > 0);
+
+  // 闸门：全仓唯一置位点在这里。busy 直接丢弃，不发包、不弹窗、不响应。
+  if (isGated && jumpGate.isBusy(page)) return { action: 'busy' };
+  // 编辑态 settings 优先判断：此时即使 kind 是 external（小程序/文章），实际只打开本地
+  // 设置面板、不会真的外跳，拿不到 onShow/fail 解锁，必须用短闸门自动解锁，不能上长闸门。
+  if (editSettings) {
+    jumpGate.beginShort(page, 600);
+  } else if (isExternal && cap.needsTapState) {
+    jumpGate.begin(page);                        // 外跳：长闸门，靠 fail/cancel/onShow 解锁
+  } else if (!isExternal && cap.gateMs > 0) {
+    jumpGate.beginShort(page, cap.gateMs);       // 内置：短闸门，定时自动解锁
+  }
 
   // 编辑态：声明式路由，不写 kind 名。必须真的打开设置面板。
   // system / folder / timer 声明 editBehavior==='activate'，编辑态仍走各自 activate（保持现状）。
-  if (c.editing && cap.editBehavior === 'settings') {
+  if (editSettings) {
     if (page && typeof page.openSetting === 'function') {
       page.openSetting(JSON.parse(JSON.stringify(item)));
     }
     return { action: 'settings' };
-  }
-
-  // 闸门：全仓唯一置位点在这里。busy 直接丢弃，不发包、不弹窗、不响应。
-  // 注意：编辑态的 system/timer 也走闸门（editBehavior==='activate'，未在上面 settings
-  // 分支 return），连点开两次面板同样要拦；folder 无 gateMs，仍保持原行为不参与闸门。
-  if (isGated && jumpGate.isBusy(page)) return { action: 'busy' };
-  if (isExternal && cap.needsTapState) {
-    jumpGate.begin(page);                        // 外跳：长闸门，靠 fail/cancel/onShow 解锁
-  } else if (!isExternal && cap.gateMs > 0) {
-    jumpGate.beginShort(page, cap.gateMs);       // 内置：短闸门，定时自动解锁
   }
 
   // 适配器：把 page 方法包成 io 回调；handler 一律拿到 ctx，不直接摸 page._xxx。
