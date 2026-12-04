@@ -517,11 +517,38 @@ test('修复：文章图标走纯 tap 分支，无 touchmove 兜底，直接跳�
   assert.strictEqual(/bindtouchstart="onFolderLinkTouchStart"/.test(wxml), true);
   assert.strictEqual(/bindtouchend="onLinkTouchEnd"/.test(wxml), true);
   // 新增的长按入口确实存在且只做长按启停，不调兜底跳转
-  assert.strictEqual(/onLinkTouchStart\(\) \{/.test(js), true);
+  assert.strictEqual(/onLinkTouchStart\(e\) \{/.test(js), true);
   assert.strictEqual(/onFolderLinkTouchStart\(e\) \{/.test(js), true);
   // 其它类型的完整手势分支仍保留，普通图标行为不变
   assert.strictEqual(/catchtouchmove="onItemTouchMove"/.test(wxml), true);
   assert.strictEqual(/catchtouchmove="onFolderItemTouchMove"/.test(wxml), true);
+});
+
+test('点击修复：桌面图标用 bind 而非 catch（swiper 内 catch 会吞掉 tap）', function () {
+  const fs = require('fs');
+  const wxml = fs.readFileSync('src/pages/index/index.wxml', 'utf8');
+  const start = wxml.indexOf('class="grid page-grid"');
+  // 只截取桌面 grid 段落：搜索页仍用 catchtap（不在 swiper 内，不受影响）
+  const end = wxml.indexOf('class="grid search-grid"');
+  assert.ok(start > -1 && end > start, '应能定位桌面 grid 段落');
+  const desk = wxml.slice(start, end);
+  assert.strictEqual(/catchtap="onItemTap"/.test(desk), false,
+    '桌面图标 tap 不得用 catch：swiper 内 catch 会打断触摸序列，tap 不派发');
+  assert.strictEqual(/catchtouchstart="onItemTouchStart"/.test(desk), false,
+    '桌面图标 touchstart 不得用 catch（与 Dock 能点开的 bind 形态保持一致）');
+  assert.strictEqual(/bindtap="onItemTap"/.test(desk), true, '桌面图标 tap 应为 bind');
+  assert.strictEqual(/bindtouchstart="onItemTouchStart"/.test(desk), true, '桌面图标 touchstart 应为 bind');
+
+  // 改 bind 后冒泡必须被守卫，否则 grid 的空白长按/退出编辑会被误触发
+  const js = fs.readFileSync('src/pages/index/index.js', 'utf8');
+  assert.ok(/onHomeTouchStart\(e\) \{[\s\S]{0,400}?if \(this\._touchStart\) return;/.test(js),
+    'onHomeTouchStart 需拦截来自图标的冒泡，避免取消图标长按');
+  assert.ok(/onGridTap\(\) \{\s*\n\s*if \(this\._tapHandledInTouch\) return;/.test(js),
+    'onGridTap 需跳过已由图标处理的 tap');
+  // 空白 touchstart 必须在编辑态 return 之前重置触摸周期，
+  // 否则上一次点图标留下的标记会让「点空白退不出编辑」
+  assert.ok(/if \(this\._touchStart\) return;[\s\S]{0,300}?gesture\.resetGestureGuard\(this\);[\s\S]{0,300}?this\.data\.editing/.test(js),
+    '空白 touchstart 需在编辑态 return 前重置触摸周期');
 });
 
 test('修复：miniapp 图标走真实跳转，不被误判为不支持类型', function () {
@@ -580,16 +607,48 @@ test('点击提速：用户主动取消跳转不清去重标记、不弹错误�
   }
 });
 
-test('点击提速：touchend 兜底为同步补发（源码不含延迟 setTimeout）', function () {
+test('点击修复：touchend 不同步跳转，tap 优先、兜底延后', function () {
   const fs = require('fs');
-  const src = fs.readFileSync('src/pages/index/index.js', 'utf8');
-  const desk = src.match(/_handleTouchTapFallback\(id\) \{[\s\S]*?\n  \}/);
-  const folder = src.match(/_handleFolderTapFallback\(id\) \{[\s\S]*?\n  \}/);
-  assert.ok(desk && folder, '两个兜底函数应存在');
-  assert.strictEqual(/setTimeout/.test(desk[0]), false, '桌面兜底不得用 setTimeout（异步栈会丢点击态）');
-  assert.strictEqual(/setTimeout/.test(folder[0]), false, '文件夹兜底不得用 setTimeout');
-  assert.ok(/_handleItemTap\(id\)/.test(desk[0]), '桌面兜底应同步调用 _handleItemTap');
-  assert.ok(/_handleFolderItemTap\(id\)/.test(folder[0]), '文件夹兜底应同步调用 _handleFolderItemTap');
+  const dragSrc = fs.readFileSync('src/services/drag.js', 'utf8');
+  const desk = dragSrc.match(/if \(!start \|\| !start\.moved\) \{[\s\S]*?\n  \}/);
+  const folder = dragSrc.match(/if \(!s \|\| !s\.moved\) \{[\s\S]*?\n  \}/);
+  assert.ok(desk && folder, '应有桌面/文件夹轻触分支');
+  // 兜底必须延后（setTimeout），不能同步补发——同步会抢在 tap 之前跳转
+  assert.ok(/setTimeout\(function \(\) \{[\s\S]*?_handleTouchTapFallback/.test(desk[0]),
+    '桌面兜底必须延后到 tap 之后');
+  assert.ok(/setTimeout\(function \(\) \{[\s\S]*?_handleFolderTapFallback/.test(folder[0]),
+    '文件夹兜底必须延后到 tap 之后');
+  // 延后回调里必须先判断 tap 已处理，避免重复跳转
+  assert.ok(/_tapHandledInTouch/.test(desk[0]) && /_tapHandledInTouch/.test(folder[0]),
+    '延后兜底必须先查本次 tap 是否已处理');
+
+  // 行为验证：轻触松手只做状态复位，同步不跳转
+  const drag = require('../src/services/drag.js');
+  const item = { id: 'a', kind: 'miniapp', name: 'A', link: '#小程序://x' };
+  const p = {
+    data: {
+      dragging: false, editing: false, searchOpen: false, dockApps: [],
+      pages: [{ id: 'p1', name: '桌面1', items: [item] }],
+      dockDrop: false, dropIndex: -1
+    },
+    _touchStart: {
+      source: 'grid', index: 0, id: 'a', page: 0, x: 100, y: 200, time: Date.now(),
+      moved: false, targetPage: 0, switchX: 100, lastSwitchAt: 0, edgeArmed: false
+    },
+    _dockRect: null,
+    _calcHomeHeight: function () { return 600; },
+    _pointInRect: function () { return false; },
+    _cancelLongPress: function () {},
+    setData: function (o, cb) { Object.assign(this.data, o); if (cb) cb(); },
+    launchApp: function () { this._launched = (this._launched || 0) + 1; }
+  };
+  drag.onItemTouchEnd(p, { changedTouches: [{ clientX: 100, clientY: 200 }] });
+  assert.strictEqual(p._launched || 0, 0, 'touchend 同步阶段不得跳转');
+  assert.strictEqual(p.data.dragging, false, '复位后 dragging 应为 false');
+
+  // tap 到达后由 tap 处理，延后兜底不得再重复跳转
+  p._tapHandledInTouch = true;
+  assert.strictEqual(p._launched || 0, 0, '未进入 tap 前不得跳转');
 });
 
 test('阶段二：theme Feature 已注册，settingsRows 提供 choice 行', function () {
@@ -1724,8 +1783,12 @@ test('手势守卫：reset 清标记、mark 置标记并取消长按', function 
   gesture.markGestureSwiped(p);
   assert.strictEqual(gesture.isGestureSwiped(p), true, 'mark 后应为已滑动');
   assert.strictEqual(p._cancelCount, 1, 'mark 应取消长按定时器');
+  p._tapHandledInTouch = true;
+  p._itemDidLongPress = true;
   gesture.resetGestureGuard(p);
   assert.strictEqual(gesture.isGestureSwiped(p), false, 'reset 后应为未滑动');
+  assert.strictEqual(p._tapHandledInTouch, false, 'reset 应开启新的点击周期');
+  assert.strictEqual(p._itemDidLongPress, false, 'reset 应清掉上一轮长按标记');
   assert.strictEqual(p._cancelCount, 1, 'reset 不应取消定时器');
 });
 
@@ -1758,6 +1821,82 @@ test('手势守卫：专门长按（无滑动）不置位，可正常进入编�
   let entered = false;
   if (!gesture.isGestureSwiped(p)) entered = true;
   assert.strictEqual(entered, true, '专门长按应可进入编辑态');
+});
+
+test('手势修复：非编辑态轻移不启动拖动，长按后才可拖', function () {
+  const p = makeGesturePage();
+  p.data.editing = false;
+  gesture.onItemTouchStart(p, {
+    currentTarget: { dataset: { index: 0, id: 'a' } },
+    touches: [{ clientX: 100, clientY: 200 }]
+  });
+  p._touchStart.time = Date.now() - 500; // 超过原 160ms 时间门槛
+  const r = gesture.onItemTouchMove(p, { touches: [{ clientX: 120, clientY: 202 }] });
+  assert.strictEqual(r, 'none', '未长按的轻移不得启动拖动');
+  assert.strictEqual(p._touchStart.moved, false, '轻移不得把本次触摸标记成拖动');
+  assert.strictEqual(p.data.editing, false, '轻移不得进入编辑态');
+  // 长按标记置位后，同一距离即可拖动
+  p._itemDidLongPress = true;
+  const r2 = gesture.onItemTouchMove(p, { touches: [{ clientX: 120, clientY: 202 }] });
+  assert.strictEqual(r2, 'drag', '长按后应可拖动');
+});
+
+test('点击修复：同一触摸只处理一次，新触摸重置；旧时间窗不再吞点击', function () {
+  const oldPage = global.Page;
+  const oldGetApp = global.getApp;
+  let cfg = null;
+  global.Page = function (c) { cfg = c; };
+  global.getApp = function () { return { globalData: {} }; };
+  try {
+    const indexPath = require.resolve('../src/pages/index/index.js');
+    delete require.cache[indexPath];
+    require(indexPath);
+  } finally {
+    global.Page = oldPage;
+    global.getApp = oldGetApp;
+  }
+  assert.ok(cfg && cfg._handleItemTap, '应能捕获首页 Page 配置');
+
+  const item = { id: 'a', kind: 'miniapp', name: 'A', link: '#小程序://x' };
+  const p = Object.assign({}, cfg, {
+    data: Object.assign({}, cfg.data, {
+      dragging: false,
+      editing: false,
+      dockApps: [],
+      pages: [{ id: 'p1', name: '桌面1', items: [item] }]
+    }),
+    setData: function (o, cb) { Object.assign(this.data, o); if (cb) cb(); },
+    measureRects: function () {},
+    launchApp: function () { this._launched = (this._launched || 0) + 1; }
+  });
+
+  p._handleItemTap('a');
+  p._handleItemTap('a');
+  assert.strictEqual(p._launched, 1, '同一触摸的兜底 + tap 只能处理一次');
+
+  gesture.resetGestureGuard(p);
+  p._handleItemTap('a');
+  assert.strictEqual(p._launched, 2, '新触摸应立即可再次点击，不受上一轮影响');
+
+  // 旧实现会因 _itemSwipedAt 的 300ms 时间窗直接 return；现在只看本次触摸
+  gesture.resetGestureGuard(p);
+  p._itemSwipedAt = Date.now();
+  p.onItemTap({ currentTarget: { dataset: { id: 'a' } } });
+  assert.strictEqual(p._launched, 3, '旧的 300ms 时间窗不应再吞点击');
+
+  gesture.resetGestureGuard(p);
+  gesture.markGestureSwiped(p);
+  p.onItemTap({ currentTarget: { dataset: { id: 'a' } } });
+  assert.strictEqual(p._launched, 3, '本次触摸确实滑动过时仍应拦截 tap');
+
+  // id 暂时找不到时不能提前占掉本次点击标记，否则随后重试会被误吞
+  gesture.resetGestureGuard(p);
+  p.data.pages[0].items = [];
+  p._handleItemTap('a');
+  assert.strictEqual(p._launched, 3, '找不到图标时不应触发跳转');
+  p.data.pages[0].items = [item];
+  p._handleItemTap('a');
+  assert.strictEqual(p._launched, 4, '同一触摸内找到图标后仍应能处理');
 });
 
 test('手势守卫：文件夹内图标横滑翻页也置位标记', function () {
@@ -1804,6 +1943,121 @@ test('detachItem：摘空单个 v4 桌面仅删该空页；v3 裸数组行为不
   ];
   apps.detachItem(v3, 'b');
   assert.strictEqual(v3.length, 2, 'v3 裸数组空页清理行为不变');
+});
+
+// ---------- 跳转闸门：页面层丢弃「上一跳未结束时」的重复点击 ----------
+function loadIndexConfigForJump() {
+  const oldPage = global.Page;
+  const oldGetApp = global.getApp;
+  let cfg = null;
+  global.Page = function (c) { cfg = c; };
+  global.getApp = function () { return { globalData: {} }; };
+  try {
+    const p = require.resolve('../src/pages/index/index.js');
+    delete require.cache[p];
+    require(p);
+  } finally {
+    global.Page = oldPage;
+    global.getApp = oldGetApp;
+  }
+  return cfg;
+}
+
+test('跳转闸门：上一跳未结束时第二次点击不发请求、不弹窗', function () {
+  const cfg = loadIndexConfigForJump();
+  assert.ok(cfg && cfg.launchApp && cfg._isJumping, '应能捕获首页 Page 配置');
+
+  const itemB = { id: 'b', kind: 'miniapp', name: 'B', link: '#小程序://b' };
+  const itemC = { id: 'c', kind: 'miniapp', name: 'C', link: '#小程序://c' };
+  const p = Object.assign({}, cfg, {
+    data: Object.assign({}, cfg.data, {
+      dragging: false, editing: false, dockApps: [],
+      pages: [{ id: 'p1', name: '桌面1', items: [itemB, itemC] }]
+    }),
+    setData: function (o, cb) { Object.assign(this.data, o); if (cb) cb(); }
+  });
+
+  const calls = [];
+  const oldNav = global.wx.navigateToMiniProgram;
+  const oldModal = global.wx.showModal;
+  // 模拟「跳转请求已发出、尚未有任何回调」：确认框还开着的最危险窗口
+  global.wx.navigateToMiniProgram = function (o) { calls.push({ type: 'nav', o: o }); };
+  global.wx.showModal = function (o) { calls.push({ type: 'modal', title: o.title }); };
+  try {
+    const r1 = p.launchApp(itemB);
+    assert.strictEqual(r1.action, 'launched', '第一次点击应正常发起');
+    assert.strictEqual(calls.length, 1, '第一次只发一个请求');
+    assert.strictEqual(p._isJumping(), true, '发起后闸门应置位');
+
+    const r2 = p.launchApp(itemC);
+    assert.strictEqual(r2.action, 'busy', '第二次点击应被闸门丢弃');
+    assert.strictEqual(calls.length, 1, '第二次不得发出跳转请求');
+    assert.strictEqual(calls.filter(function (c) { return c.type === 'modal'; }).length, 0,
+      '第二次不得弹任何提示');
+
+    // 跳转失败 / 返回本页后解锁，下一次点击应立刻恢复
+    p._endJump();
+    assert.strictEqual(p._isJumping(), false, '_endJump 后应解锁');
+    const r3 = p.launchApp(itemC);
+    assert.strictEqual(r3.action, 'launched', '解锁后应能立即点开另一个图标');
+    assert.strictEqual(calls.length, 2, '解锁后应正常发出第二个请求');
+  } finally {
+    global.wx.navigateToMiniProgram = oldNav;
+    global.wx.showModal = oldModal;
+  }
+});
+
+test('跳转闸门：3 秒兜底自动解锁，不会永久点不动', function () {
+  const cfg = loadIndexConfigForJump();
+  const p = Object.assign({}, cfg, { data: Object.assign({}, cfg.data) });
+  assert.strictEqual(p._isJumping(), false, '初始不应上锁');
+  p._beginJump();
+  assert.strictEqual(p._isJumping(), true, '刚发起应上锁');
+  p._jumpAt = Date.now() - 4000; // 模拟 success/fail/onShow 全都没回调
+  assert.strictEqual(p._isJumping(), false, '超过 3 秒应自动解锁');
+  assert.strictEqual(p._jumpAt, 0, '自动解锁应清零时间戳');
+  // onShow 解锁是幂等的
+  p._endJump();
+  p._endJump();
+  assert.strictEqual(p._isJumping(), false);
+});
+
+test('跳转闸门：launcher 发起前上锁，fail 时解锁且真实错误仍弹窗', function () {
+  const events = [];
+  const page = {
+    _beginJump: function () { events.push('begin'); },
+    _endJump: function () { events.push('end'); }
+  };
+  const oldNav = global.wx.navigateToMiniProgram;
+  const oldModal = global.wx.showModal;
+  global.wx.showModal = function (o) { events.push('modal:' + o.title); };
+  try {
+    // 真实业务错误：必须解锁 + 必须弹窗，不能被闸门吞掉
+    global.wx.navigateToMiniProgram = function (o) {
+      events.push('nav');
+      o.fail && o.fail({ errMsg: 'navigateToMiniProgram:fail 目标小程序不可用' });
+    };
+    launcher.launchMiniApp({ id: 'x', name: 'X', link: '#小程序://x' }, page);
+    assert.deepStrictEqual(events, ['begin', 'nav', 'end', 'modal:打开失败：X'],
+      '发起前上锁、失败后解锁、真实错误仍弹窗');
+
+    // 用户取消：同样解锁，但不弹窗
+    events.length = 0;
+    global.wx.navigateToMiniProgram = function (o) {
+      events.push('nav');
+      o.fail && o.fail({ errMsg: 'navigateToMiniProgram:fail cancel' });
+    };
+    launcher.launchMiniApp({ id: 'y', name: 'Y', link: '#小程序://y' }, page);
+    assert.deepStrictEqual(events, ['begin', 'nav', 'end'], '取消时解锁且静默');
+
+    // 未配置链接：只本地提示，不得上锁
+    events.length = 0;
+    launcher.launchMiniApp({ id: 'z', name: 'Z', link: '' }, page);
+    assert.deepStrictEqual(events, ['modal:未配置小程序链接：Z'], '无链接时不得上锁');
+  } finally {
+    global.wx.navigateToMiniProgram = oldNav;
+    global.wx.showModal = oldModal;
+  }
 });
 
 console.log('\n汇总: PASS=' + passed + '  SKIP=' + skipped + '  FAIL=' + failed);

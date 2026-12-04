@@ -64,17 +64,24 @@ function launchMiniApp(item, page) {
     return;
   }
 
+  // 置位跳转闸门：从这一刻到 fail / 返回本页（onShow）为止，页面会丢弃其它图标的点击。
+  // 必须放在真正发起跳转前一行——此前的分支（未配置链接）只是本地提示，不该上锁。
+  if (typeof that._beginJump === 'function') that._beginJump();
+
   wx.navigateToMiniProgram(Object.assign({
     success() {
       if (typeof that._touchRecent === 'function') that._touchRecent(item.id);
       if (typeof that.refreshVisible === 'function') that.refreshVisible();
     },
     fail(err) {
+      // 本次跳转已结束：先解闸门，让用户能立刻点别的图标。
+      // 无论下面静默还是弹窗都要解，否则真实失败会锁住 3 秒。
+      if (typeof that._endJump === 'function') that._endJump();
       const msg = err && err.errMsg ? err.errMsg : '';
       if (/cancel/i.test(msg)) return;
       if (/TAP gesture|user interaction/i.test(msg)) {
-        // 偶发「非用户点击」拒绝：清掉本次去重标记，让紧随的真实 tap 能补跳，
-        // 避免表现为「点了没反应、要切编辑/点别的图标才恢复」。
+        // 偶发「非用户点击」拒绝：清掉本次点击标记，让紧随的真实 tap 能补跳。
+        // 不能等下一次触摸——这次真实 tap 马上就要到了。
         if (typeof that._clearTapDedup === 'function') that._clearTapDedup();
         return;
       }

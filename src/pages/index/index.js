@@ -294,8 +294,33 @@ Page({
   },
 
   onShow() {
+    // 从其他小程序返回：本次跳转已结束，解除跳转闸门
+    this._endJump();
     // 从其他小程序返回时刷新列表（最近使用顺序可能已变化）
     this.refreshVisible();
+  },
+
+  // ---------- 跳转闸门：同一时刻只允许发起一次外跳 ----------
+  // 快速连点两个图标时，第二次 navigateToMiniProgram 会被微信拒绝，返回的
+  // errMsg 既不是 cancel 也不是 TAP gesture，于是落到 launcher 的「打开失败」弹窗。
+  // 这里在真实发起跳转时置位，跳转失败（fail）或回到本页（onShow）时解除，
+  // 让第二次点击在页面层就被丢弃：不发请求、不弹窗、不响应。
+  // 3 秒兜底防死锁：极端情况下 success/fail/onShow 都没回调，也不会永久点不动。
+  _isJumping() {
+    if (!this._jumpAt) return false;
+    if (Date.now() - this._jumpAt > 3000) {
+      this._jumpAt = 0;
+      return false;
+    }
+    return true;
+  },
+
+  _beginJump() {
+    this._jumpAt = Date.now();
+  },
+
+  _endJump() {
+    this._jumpAt = 0;
   },
 
   // 按最近使用重排可见项；有关键词时保持搜索结果
@@ -571,6 +596,13 @@ Page({
 
   // ---------- 手势：主屏下滑进入搜索 / 搜索页上滑退出 ----------
   onHomeTouchStart(e) {
+    // 触摸起点在图标上时，touchstart 会从 item 冒泡到 grid（item 已改为 bindtouchstart）。
+    // 拖拽/长按已由 gesture/drag 接管，这里不能再启动「空白长按」，
+    // 否则会把 item 刚启动的长按定时器取消，并改走 onGridLongPress。
+    if (this._touchStart) return;
+    // 空白处开启新触摸周期：编辑态也要清，否则上一次点图标留下的
+    // _tapHandledInTouch 会让 onGridTap 被拦掉，表现为「点空白退不出编辑」。
+    gesture.resetGestureGuard(this);
     if (this.data.searchOpen || this.data.editing || this.data.dragging) return;
     const t = e.touches && e.touches[0];
     if (!t) return;
@@ -653,12 +685,16 @@ Page({
   // 文章图标的纯 tap 分支专用：只做长按启停与标记清零，
   // 不注册 touchmove/兜底 setTimeout，保证 wx.openOfficialAccountArticle 拿到点击态。
   // 桌面/Dock/文件夹三处共用；长按仍可进编辑态，松手补发的 tap 由 _itemDidLongPress 吞掉。
-  onLinkTouchStart() {
+  onLinkTouchStart(e) {
     this._itemDidLongPress = false;
+    // 图标上的 touchstart 会冒泡到 grid（item 已改为 bindtouchstart）：
+    // 用一个最小标记占位，阻止 onHomeTouchStart 把空白长按接过去、取消这里的定时器。
+    this._touchStart = { source: 'link', id: e && e.currentTarget ? e.currentTarget.dataset.id : null };
     const that = this;
     this._startLongPress(function () { that.onItemLongPress(); });
   },
   onLinkTouchEnd() {
+    this._touchStart = null;
     this._cancelLongPress();
   },
   // 文件夹内的纯 tap 分支：长按走文件夹专属入口，设置 _folderItemDidLongPress，
@@ -727,8 +763,9 @@ Page({
     });
   },
 
-  // 轻触空白处退出编辑；图标上的 tap 已被 catchtap 拦住
+  // 轻触空白处退出编辑；图标上的 tap 已由 onItemTap 处理，会冒泡到这里
   onGridTap() {
+    if (this._tapHandledInTouch) return;
     if (Date.now() - (this._editEnteredAt || 0) < 500) return;
     if (this.data.editing) this.finishEdit();
   },
@@ -976,18 +1013,15 @@ Page({
     return geometry.findCoverIndex(rects || [], ids, judgeX, judgeY, selfId);
   },
 
-  // tap 被微小 touchmove 抑制时的兜底：在 touchend 的同步用户点击栈里立即补发点击。
-  // 不能用 setTimeout——异步栈里 wx.navigateToMiniProgram 会被微信判为「非用户点击」
-  // 而静默失败，且残留的 _lastTapAt 会吞掉随后真实 tap（表现为点了没反应，
-  // 需切换编辑模式/点别的图标才恢复）。紧随其后的真实 tap 由 400ms 去重挡住，不会重复跳转。
+  // tap 未送达时的延后兜底（drag.js 在 touchend 后 120ms 调用，且本轮 tap 未处理才调）。
+  // 只在 tap 确实没派发的机型上生效，正常路径仍是 tap 直接跳转。
   _handleTouchTapFallback(id) {
     this._handleItemTap(id);
   },
 
-  // 跳转被微信以「非用户点击」拒绝时清掉去重标记，让下一次真实点击立即生效
+  // 跳转失败/被微信拒绝时清掉本次点击标记，让紧随的真实 tap 能立即补跳
   _clearTapDedup() {
-    this._lastTapId = null;
-    this._lastTapAt = 0;
+    this._tapHandledInTouch = false;
   },
 
   // 阶段三 3.2.3：Dock 拖拽编排抽到 drag.js，此处仅薄封装
@@ -1016,29 +1050,30 @@ Page({
   // ---------- 点击图标 ----------
   onItemTap(e) {
     if (this.data.dragging) return;
-    // 刚做过水平翻页手势，屏蔽溯带的 tap，避免误打开应用
-    if (Date.now() - (this._itemSwipedAt || 0) < 300) return;
+    // 只拦“本次触摸”内发生过的滑动/拖动，不再用时间窗跨触摸周期拦截。
+    // 旧写法 Date.now()-_itemSwipedAt<300 会把滑动后紧接着的真实点击吞掉。
+    if (gesture.isGestureSwiped(this)) return;
     const id = e.currentTarget.dataset.id;
     this._handleItemTap(id);
   },
 
-  // 统一点击入口：编辑态打开设置面板，非编辑态打开文件夹 / 跳转小程序。
-  // touchend 兜底与 tap 可能同时到达，用时间戳 + id 去重，只处理一次。
+  // 统一点击入口（唯一入口是 catchtap，touchend 不补发）：
+  // 编辑态打开设置面板，非编辑态打开文件夹 / 跳转小程序。
+  // _tapHandledInTouch 防同一次触摸被处理两次，按触摸周期清零，不用时间戳跨周期去重。
   // 长按进编辑态后松手，微信仍会补发 tap：此时 _itemDidLongPress 为 true，
   // 必须吞掉这次 tap，否则刚进编辑态就弹出设置面板。下次轻触会在 touchstart 清零标记，正常打开。
   _handleItemTap(id) {
     if (!id || this.data.dragging) return;
     if (this._itemDidLongPress) return;
-    const now = Date.now();
-    if (this._lastTapId === id && now - (this._lastTapAt || 0) < 400) return;
-    this._lastTapId = id;
-    this._lastTapAt = now;
+    if (this._tapHandledInTouch) return;
 
     const found = findInPages(this.data.pages, id);
     const item = found
       ? pageModel.itemsOf(this.data.pages[found.page])[found.index]
       : (this.data.dockApps || []).find(function (it) { return it.id === id; });
     if (!item) return;
+    // 找到真实图标后再标记已处理，避免 id 暂时找不到时把真实 tap 也一起吞掉。
+    this._tapHandledInTouch = true;
     const kind = appItem.detectKind(item);
 
     // 系统功能图标：点击行为由 system-features 注册表的 launch 接口决定，
@@ -1366,11 +1401,16 @@ Page({
 
   // 跳转逻辑已收口到 services/launcher.js，页面保留薄封装兼容其它调用点。
   // 行为逐字不变：短链优先、AppID 兜底、无链接提示、cancel/TAP gesture 静默。
+  // 跳转闸门：上一跳还没结束（确认框未处理 / 页面未切走 / 未返回）时丢弃本次点击，
+  // 避免快速连点第二个图标时发出第二个请求而被微信拒绝、弹出「打开失败」。
+  // 系统图标、文件夹、编辑态在 _handleItemTap 里已分流，不经过这里，不受影响。
   launchApp(item) {
+    if (this._isJumping()) return { action: 'busy' };
     return launcher.launch(item, this);
   },
 
   onDockTap(e) {
+    if (gesture.isGestureSwiped(this)) return;
     const id = e.currentTarget.dataset.id;
     if (id) this._handleItemTap(id);
   },
@@ -1625,24 +1665,22 @@ Page({
   },
 
   onFolderItemTap(e) {
-    // 拖拽/翻页松手溯带的 tap 不当成点击
-    if (Date.now() - (this._folderDragEndAt || 0) < 400) return;
+    // 只拦本次触摸内的拖拽/翻页；不再用上次拖拽结束时间跨触摸周期拦点击
+    if (gesture.isGestureSwiped(this)) return;
     this._handleFolderItemTap(e.currentTarget.dataset.id);
   },
 
   // 文件夹内图标的统一点击入口：编辑态打开设置面板，非编辑态跳转小程序。
-  // 与桌面 _handleItemTap 共用 _lastTapId/_lastTapAt 去重，tap 与 touchend 兜底只生效一次。
+  // 与桌面 _handleItemTap 共用“本次触摸已处理”标记；唯一入口是 catchtap。
   _handleFolderItemTap(id) {
     if (!id || this.data.dragging) return;
     // 与桌面一致：吞掉长按松手后微信补发的 tap，避免刚进编辑态就弹设置面板
     if (this._folderItemDidLongPress) return;
-    const now = Date.now();
-    if (this._lastTapId === id && now - (this._lastTapAt || 0) < 400) return;
-    this._lastTapId = id;
-    this._lastTapAt = now;
+    if (this._tapHandledInTouch) return;
     const index = this._folderChildIndex(id);
     const item = this.data.folder && this.data.folder.children[index];
     if (!item) return;
+    this._tapHandledInTouch = true;
     // 系统功能图标：与桌面一致，点击行为由注册表 launch 决定
     if (appItem.detectKind(item) === 'system') {
       const feature = systemFeatures.get(item.id);
@@ -1657,8 +1695,7 @@ Page({
     this.launchApp(item);
   },
 
-  // tap 被微小 touchmove 抑制时的兜底，与桌面一致：touchend 同步栈里立即补发点击。
-  // 不用 setTimeout（异步栈会被判非用户点击而静默失败并残留去重标记）。
+  // tap 未送达时的延后兜底，与桌面一致（drag.js 延后调用，本轮 tap 未处理才调）。
   _handleFolderTapFallback(id) {
     this._handleFolderItemTap(id);
   },

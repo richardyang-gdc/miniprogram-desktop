@@ -317,7 +317,20 @@ function onItemTouchEnd(page, e) {
   }
   if (!start || !start.moved) {
     page.setData(reset);
-    if (start && !page._itemDidLongPress && !start.swiped) page._handleTouchTapFallback(start.id);
+    // 轻触结算：tap 优先。tap 回调里才有微信「用户点击态」，navigateToMiniProgram 才稳。
+    // 但部分机型 swiper 内的 tap 不派发，所以保留一次「延后兜底」：
+    // 先让 tap 有机会处理（置 _tapHandledInTouch），没处理才补发。
+    // 不能在 touchend 里同步补发——那会抢在 tap 之前跳转，冷启动首次点击必失败。
+    if (start && !page._itemDidLongPress && !start.swiped && !gesture.isGestureSwiped(page)) {
+      const tapId = start.id;
+      const seq = page._touchSeq;
+      setTimeout(function () {
+        // 已开始下一轮触摸 → 本轮兜底作废，避免连点时重复/错位跳转
+        if (page._touchSeq !== seq) return;
+        if (page._tapHandledInTouch) return;
+        if (typeof page._handleTouchTapFallback === 'function') page._handleTouchTapFallback(tapId);
+      }, 120);
+    }
     return;
   }
 
@@ -500,8 +513,15 @@ function onFolderItemTouchEnd(page, e) {
     page.setData(reset);
     if (s && s.swiped) {
       page._folderDragEndAt = Date.now();
-    } else if (s && !page._folderItemDidLongPress) {
-      page._handleFolderTapFallback(s.id);
+    } else if (s && !page._folderItemDidLongPress && !gesture.isGestureSwiped(page)) {
+      // 与桌面一致：tap 优先，tap 未送达才延后兜底补一次。
+      const tapId = s.id;
+      const seq = page._touchSeq;
+      setTimeout(function () {
+        if (page._touchSeq !== seq) return;
+        if (page._tapHandledInTouch) return;
+        if (typeof page._handleFolderTapFallback === 'function') page._handleFolderTapFallback(tapId);
+      }, 120);
     }
     return;
   }
