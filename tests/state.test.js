@@ -295,11 +295,17 @@ test('阶段二：图标 fromLegacy→sync→toLegacy 往返无损（样本内�
   });
 });
 
-test('阶段二：kind 判定正确（miniapp / folder / system）', function () {
+test('阶段二：kind 判定正确（miniapp / folder / system / unknown）', function () {
   assert.strictEqual(appItem.detectKind({ id: 'a', type: 'app' }), 'miniapp');
   assert.strictEqual(appItem.detectKind({ id: 'f', type: 'folder', children: [] }), 'folder');
   assert.strictEqual(appItem.detectKind({ id: 'settings', system: true }), 'system');
-  assert.strictEqual(appItem.detectKind({ id: 'x', kind: 'official' }), 'miniapp', '未注册 kind 兜底为小程序');
+  // 阶段 4：显式声明但未注册的 kind → unknown（不再静默当成小程序外跳）
+  assert.strictEqual(appItem.detectKind({ id: 'x', kind: 'official' }), 'unknown', '显式未注册 kind 应判为 unknown');
+  // 红线：没有 kind 字段的老数据仍按扁平字段推断、兜底 miniapp，不受阶段 4 影响
+  assert.strictEqual(appItem.detectKind({ id: 'old', link: '#小程序://x' }), 'miniapp', '无 kind 老数据仍兜底 miniapp');
+  assert.strictEqual(appItem.detectKind({ id: 'old2', system: true }), 'system', '无 kind 老数据仍识别系统功能');
+  assert.strictEqual(appItem.detectKind({ id: 'old3', type: 'folder', children: [] }), 'folder', '无 kind 老数据仍识别文件夹');
+  assert.strictEqual(appItem.detectKind(null), 'miniapp', '非对象仍兜底 miniapp');
 });
 
 test('阶段二：sync 生成镜像字段，旧 WXML 扁平字段保持可读', function () {
@@ -2202,9 +2208,9 @@ function matrixExpected(key, container, editing) {
   if (key === 'settings') return ['system-settings'];
   if (key === 'timer') return ['system-timer'];
   if (key === 'folder') return container === 'folder' ? [] : ['folder'];
-  // 阶段 2：unknown 样本（kind='official'）仍被 detectKind 兜底 miniapp；
-  // 阶段 4 把「显式未注册 kind」改为返回 unknown 后，这里会转为 modal 友好提示。
-  if (key === 'unknown') return ['miniapp', 'recent'];
+  // 阶段 4：unknown 样本（kind='official' 显式未注册）判为 unknown → 友好提示，不外跳。
+  // 编辑态分支上面已覆盖（unknown 的 editBehavior==='settings'，返回 settings）。
+  if (key === 'unknown') return ['modal'];
   return ['modal']; // widget：友好提示，不白屏
 }
 
@@ -2415,6 +2421,47 @@ test('短闸门：到期自动解锁，且 owner 比对防止误解除后续长�
   } finally {
     global.setTimeout = oldST;
   }
+});
+
+// ---------- 阶段 4：未知类型显式化（三类数据源）----------
+test('阶段4：显式未注册 kind 判 unknown；老数据/导入/出厂三类来源不受影响', function () {
+  const manifest = require('../src/model/manifest.js');
+
+  // 1. 老数据（无 kind 字段）：按扁平字段推断，兜底 miniapp —— 红线不变
+  const legacy = [
+    { id: 'l1', type: 'app', link: '#小程序://x' },
+    { id: 'l2', type: 'app', system: true },
+    { id: 'l3', type: 'folder', children: [] }
+  ];
+  assert.strictEqual(appItem.detectKind(legacy[0]), 'miniapp');
+  assert.strictEqual(appItem.detectKind(legacy[1]), 'system');
+  assert.strictEqual(appItem.detectKind(legacy[2]), 'folder');
+  // 老数据经过 fromLegacy → sync 往返仍无损（不把无 kind 数据改写成 unknown）
+  legacy.forEach(function (raw) {
+    const original = JSON.parse(JSON.stringify(raw));
+    const out = appItem.toLegacy(appItem.sync(appItem.fromLegacy(raw)));
+    assert.deepStrictEqual(out, original, '老数据 ' + raw.id + ' 往返不应被阶段4改写');
+  });
+
+  // 2. 导入数据（带显式 kind）：已注册原样用，未注册显式 unknown（不再静默 miniapp 外跳）
+  assert.strictEqual(appItem.detectKind({ id: 'i1', kind: 'miniapp', link: '#小程序://x' }), 'miniapp');
+  assert.strictEqual(appItem.detectKind({ id: 'i2', kind: 'article', url: 'https://mp.weixin.qq.com/s/x' }), 'article');
+  assert.strictEqual(appItem.detectKind({ id: 'i3', kind: 'official', link: '#小程序://x' }), 'unknown',
+    '导入数据里显式未注册 kind 必须显式化，不得静默当小程序');
+  // 显式未注册 kind 校验应被拒绝，不白屏
+  assert.strictEqual(appItem.validate({ id: 'i3', kind: 'official', name: 'X' }).ok, false,
+    '显式未注册 kind 不得通过校验');
+
+  // 3. 出厂配置：合法四种 kind 原样识别，widget 等非法 kind 仍被 manifest 拒绝
+  const m = manifest.load();
+  assert.strictEqual(m.ok, true, '出厂配置应合法');
+  m.config.icons.forEach(function (it) {
+    assert.strictEqual(appItem.detectKind(it), it.kind, '出厂图标 ' + it.id + ' 的 kind 应被原样识别');
+  });
+  assert.strictEqual(manifest.validate({
+    desktops: [{ id: 1, name: 'D' }],
+    icons: [{ id: 'w', kind: 'widget', name: 'W', desktop: 1 }]
+  }).ok, false, 'widget 仍不得写入出厂配置');
 });
 
 // ---------- 阶段 3：入口合并 + 容器精确化 ----------

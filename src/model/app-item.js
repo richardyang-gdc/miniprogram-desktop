@@ -30,10 +30,12 @@ function extraKeys(kind) {
   return handler.fields.map(function (f) { return f && f.key ? f.key : null; }).filter(Boolean);
 }
 
-// 由旧扁平字段推断 kind：系统功能由注册表声明（settings/timer/...），folder 显式标记，其余为小程序
+// 判定 kind（阶段 4：未知类型显式化）
+// - 显式声明的 kind：已注册则原样返回；未注册则返回 'unknown'（不再静默兜底 miniapp，避免脏数据被当成小程序外跳）。
+// - 没有 kind 字段的老数据：继续按旧扁平字段推断并兜底 miniapp（红线：全量老数据依赖这条，不得改成 unknown）。
 function detectKind(item) {
   if (!isObject(item)) return 'miniapp';
-  if (typeof item.kind === 'string' && kinds.has(item.kind)) return item.kind;
+  if (typeof item.kind === 'string') return kinds.has(item.kind) ? item.kind : 'unknown';
   if (systemFeatures.isSystem(item.id) || item.system === true) return 'system';
   if (item.type === 'folder' || Array.isArray(item.children)) return 'folder';
   return 'miniapp';
