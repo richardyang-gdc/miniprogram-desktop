@@ -446,19 +446,6 @@
         </view>
       </block>
 
-      <!-- 名称 -->
-      <view class="setting-label">名称</view>
-      <input
-        class="setting-appid-input"
-        value="{{setting.name}}"
-        placeholder="名称"
-        placeholder-class="setting-ph"
-        bindinput="onSettingInput"
-        data-field="name"
-        confirm-type="done"
-      />
-      <text wx:if="{{settingNameError}}" class="setting-name-error">名称已存在，请换一个</text>
-
       <!-- 小程序链接（短链，跳转无需白名单）；文章用自己的扩展字段 -->
       <block wx:if="{{setting.kind === 'miniapp' || !setting.kind}}">
         <view class="setting-label">小程序链接</view>
@@ -482,7 +469,7 @@
         </view>
       </block>
 
-      <!-- 文章链接：由 kind.fields 驱动，位置与小程序链接一致 -->
+      <!-- 文章链接：由 kind.fields 驱动，位置与小程序链接一致（都在名称上方） -->
       <block wx:for="{{settingFields}}" wx:key="key">
         <block wx:if="{{item.type === 'custom'}}">
           <view class="setting-label">{{item.label}}</view>
@@ -504,6 +491,19 @@
           </view>
         </block>
       </block>
+
+      <!-- 名称 -->
+      <view class="setting-label">名称</view>
+      <input
+        class="setting-appid-input"
+        value="{{setting.name}}"
+        placeholder="名称"
+        placeholder-class="setting-ph"
+        bindinput="onSettingInput"
+        data-field="name"
+        confirm-type="done"
+      />
+      <text wx:if="{{settingNameError}}" class="setting-name-error">名称已存在，请换一个</text>
 
       <!-- 本地图标：选图后保存到小程序本地，未设置则兜底色块 -->
       <view class="setting-label">本地图标（可选）</view>

@@ -2750,4 +2750,61 @@ test('Dock 名称开关：WXML 条件渲染与 WXSS 高度自适应就位', func
   assert.ok(/\.dock\s*\{[^}]*height:\s*auto/.test(wxss), 'Dock 高度应自适应');
 });
 
+// ---------- 粘贴链接自动提取名称 ----------
+console.log('\n[粘贴链接自动提取名称]');
+{
+  const linkName = require('../src/utils/link-name.js');
+  const fs = require('fs');
+  const path = require('path');
+  const root = '/Users/Richard/Projects/miniprogram-manager';
+
+  test('小程序短链 #小程序://名称/xxx 提取名称', function () {
+    assert.strictEqual(linkName.extractName('#小程序://腾讯文档/d9H9xhdlPgkYuVD'), '腾讯文档');
+    assert.strictEqual(linkName.extractName('小程序://网易云音乐听歌/OmQUwB4mHH166eH'), '网易云音乐听歌');
+  });
+
+  test('无尾部路径/带参数的小程序链接也能提取', function () {
+    assert.strictEqual(linkName.extractName('#小程序://跑步记录助手'), '跑步记录助手');
+    assert.strictEqual(linkName.extractName('#小程序://智惠充电/lqyuuoqaEpss9tH?x=1'), '智惠充电');
+  });
+
+  test('URL 编码的名称会解码', function () {
+    assert.strictEqual(linkName.extractName('#小程序://%E8%85%BE%E8%AE%AF%E6%96%87%E6%A1%A3/abc'), '腾讯文档');
+  });
+
+  test('文章短链、纯 appid、空串不提取（返回空）', function () {
+    assert.strictEqual(linkName.extractName('https://mp.weixin.qq.com/s/_kKrIOTVTgrV6TT8Mf8MiQ'), '');
+    assert.strictEqual(linkName.extractName('wx32431e4d2e38cc7b'), '');
+    assert.strictEqual(linkName.extractName(''), '');
+    assert.strictEqual(linkName.extractName(null), '');
+    assert.strictEqual(linkName.extractName('   '), '');
+  });
+
+  test('带 name/title 查询参数的链接提取参数值', function () {
+    assert.strictEqual(linkName.extractName('https://mp.weixin.qq.com/s/abc?title=%E9%92%A2%E7%90%B4'), '钢琴');
+  });
+
+  test('不完整的 % 转义不会抛错', function () {
+    assert.strictEqual(linkName.extractName('#小程序://abc%/def'), 'abc%');
+  });
+
+  test('pasteAppid 仅在名称为空时填入提取的名称，不清空已有名称', function () {
+    const pageSrc = fs.readFileSync(path.join(root, 'src/pages/index/index.js'), 'utf8');
+    assert.ok(/linkName\.extractName\(text\)/.test(pageSrc), '粘贴逻辑应调用提取函数');
+    assert.ok(/const current = that\.data\.setting && that\.data\.setting\.name/.test(pageSrc), '应读取当前名称判断是否为空');
+    assert.ok(/extracted && !\(current && String\(current\)\.trim\(\)\)/.test(pageSrc), '仅名称为空时填入');
+    assert.ok(!/patch\['setting\.name'\] = extracted;\s*\n\s*patch\.settingNameError = false; \/\/ 名称被自动替换/.test(pageSrc), '不应再无条件覆盖');
+  });
+
+  test('WXML 中小程序链接与文章链接都位于名称块之前', function () {
+    const wxml = fs.readFileSync(path.join(root, 'src/pages/index/index.wxml'), 'utf8');
+    const miniIdx = wxml.indexOf('<view class="setting-label">小程序链接</view>');
+    const articleIdx = wxml.indexOf('<view class="setting-label">{{item.label}}</view>');
+    const nameIdx = wxml.indexOf('<view class="setting-label">名称</view>');
+    assert.ok(miniIdx > -1 && articleIdx > -1 && nameIdx > -1, '三处标签都应存在');
+    assert.ok(miniIdx < nameIdx, '小程序链接应在名称之前');
+    assert.ok(articleIdx < nameIdx, '文章链接应在名称之前');
+  });
+}
+
 console.log('\n汇总: PASS=' + passed + '  SKIP=' + skipped + '  FAIL=' + failed);

@@ -5,6 +5,7 @@ const {
   detachItem,
   loadRecent
 } = require('../../utils/apps.js');
+const linkName = require('../../utils/link-name.js');
 
 const storage = require('../../services/storage.js');
 const features = require('../../registry/features.js');
@@ -1198,6 +1199,14 @@ Page({
         // 直接保存整段链接（短链/文章链接格式多样，不做截断），跳转时原样使用
         const patch = {};
         patch['setting.' + field] = text;
+        // 粘贴后自动从链接提取名称：仅当前名称为空时填入，用户已填的不覆盖；提取不到保持原样
+        // that.data.setting 在 getClipboardData 回调里仍指向当前编辑项，读它判断"是否为空"
+        const extracted = linkName.extractName(text);
+        const current = that.data.setting && that.data.setting.name;
+        if (extracted && !(current && String(current).trim())) {
+          patch['setting.name'] = extracted;
+          patch.settingNameError = false; // 名称被自动填入，旧的重名提示作废
+        }
         that.setData(patch);
       },
       fail() {}
