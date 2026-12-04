@@ -2060,4 +2060,142 @@ test('跳转闸门：launcher 发起前上锁，fail 时解锁且真实错误仍
   }
 });
 
+// ---------- 阶段 0：图标事件行为矩阵（重构安全网） ----------
+// 锁定重构前的真实行为；阶段 1-4 后这些断言必须继续全绿。
+// 已知缺陷用 skip 占位，阶段 2 修复后再启用——绝不把 bug 固化成「期望」。
+// 覆盖维度：7 类图标 × 4 容器 × 编辑态/非编辑态；连点/取消/失败/无配置/长按/
+// 拖拽/兜底由本文件已有测试覆盖（见「点击修复」「手势守卫」「跳转闸门」各节）。
+
+function matrixSig(c) {
+  if (c === 'wx:miniapp') return 'miniapp';
+  if (c === 'wx:article') return 'article';
+  if (c.indexOf('wx:navigate:') === 0) return 'system-timer';
+  if (c.indexOf('wx:modal:') === 0) return 'modal';
+  if (c === 'page:openThemePanel') return 'system-settings';
+  if (c === 'page:setFolder') return 'folder';
+  if (c === 'page:openSetting') return 'settings';
+  if (c === 'page:recent') return 'recent';
+  return c;
+}
+
+function matrixRun(cfg, item, container, editing) {
+  const calls = [];
+  const data = Object.assign({}, cfg.data, {
+    dragging: false, editing: !!editing, folderEditing: !!editing,
+    dockApps: [], pages: [{ id: 'p1', name: '桌面1', items: [] }], folder: null
+  });
+  if (container === 'dock') data.dockApps = [item];
+  else if (container === 'folder') {
+    data.folder = { id: 'f1', kind: 'folder', name: '文件夹', children: [item] };
+  } else data.pages[0].items = [item]; // desktop / search 共用 _handleItemTap 路径
+
+  const p = Object.assign({}, cfg, {
+    data: data,
+    setData: function (o, cb) { Object.assign(this.data, o); if (cb) cb(); },
+    setFolder: function () { calls.push('page:setFolder'); },
+    openSetting: function () { calls.push('page:openSetting'); },
+    openThemePanel: function () { calls.push('page:openThemePanel'); },
+    _touchRecent: function () { calls.push('page:recent'); },
+    refreshVisible: function () {},
+    _clearTapDedup: function () {}
+  });
+
+  const old = {
+    nmp: global.wx.navigateToMiniProgram,
+    art: global.wx.openOfficialAccountArticle,
+    nav: global.wx.navigateTo,
+    modal: global.wx.showModal
+  };
+  global.wx.navigateToMiniProgram = function (o) {
+    calls.push('wx:miniapp'); if (o.success) o.success({});
+  };
+  global.wx.openOfficialAccountArticle = function (o) {
+    calls.push('wx:article'); if (o.success) o.success({});
+  };
+  global.wx.navigateTo = function (o) {
+    calls.push('wx:navigate:' + o.url); if (o.success) o.success({});
+  };
+  global.wx.showModal = function (o) { calls.push('wx:modal:' + o.title); };
+  try {
+    if (container === 'folder') p._handleFolderItemTap(item.id);
+    else p._handleItemTap(item.id);
+  } finally {
+    global.wx.navigateToMiniProgram = old.nmp;
+    global.wx.openOfficialAccountArticle = old.art;
+    global.wx.navigateTo = old.nav;
+    global.wx.showModal = old.modal;
+  }
+  return calls.map(matrixSig);
+}
+
+const MATRIX_ITEMS = {
+  miniapp: { id: 'm', kind: 'miniapp', name: 'M', link: '#小程序://M/x' },
+  article: { id: 'r', kind: 'article', name: 'R', url: 'https://mp.weixin.qq.com/s/x' },
+  settings: { id: 'settings', kind: 'system', name: '设置', system: true },
+  timer: { id: 'timer', kind: 'system', name: '定时', system: true },
+  folder: { id: 'f', kind: 'folder', name: '文件夹', children: [] },
+  widget: { id: 'w', kind: 'widget', name: '组件' },
+  unknown: { id: 'u', kind: 'official', name: '未知', link: '#小程序://U/x' }
+};
+const MATRIX_CONTAINERS = ['desktop', 'search', 'dock', 'folder'];
+
+function matrixExpected(key, container, editing) {
+  if (editing) {
+    if (key === 'settings') return ['system-settings'];
+    if (key === 'timer') return ['system-timer'];
+    if (key === 'folder') return container === 'folder' ? ['settings'] : ['folder'];
+    return ['settings']; // miniapp / article / widget / unknown
+  }
+  if (key === 'miniapp') return ['miniapp', 'recent'];
+  if (key === 'article') return ['article', 'recent'];
+  if (key === 'settings') return ['system-settings'];
+  if (key === 'timer') return ['system-timer'];
+  if (key === 'folder') return container === 'folder' ? [] : ['folder'];
+  return ['modal']; // widget / unknown：友好提示，不白屏
+}
+
+test('行为矩阵：非编辑态 7 类图标 × 4 容器分派正确（28 组合）', function () {
+  const cfg = loadIndexConfigForJump();
+  let n = 0;
+  Object.keys(MATRIX_ITEMS).forEach(function (key) {
+    MATRIX_CONTAINERS.forEach(function (container) {
+      const got = matrixRun(cfg, MATRIX_ITEMS[key], container, false);
+      assert.deepStrictEqual(got, matrixExpected(key, container, false),
+        key + '/' + container + ' 非编辑态行为不符，实际 ' + JSON.stringify(got));
+      n++;
+    });
+  });
+  assert.strictEqual(n, 28, '应覆盖 28 个非编辑态组合');
+});
+
+test('行为矩阵：编辑态 7 类图标 × 4 容器分派正确（28 组合）', function () {
+  const cfg = loadIndexConfigForJump();
+  let n = 0;
+  Object.keys(MATRIX_ITEMS).forEach(function (key) {
+    MATRIX_CONTAINERS.forEach(function (container) {
+      const got = matrixRun(cfg, MATRIX_ITEMS[key], container, true);
+      assert.deepStrictEqual(got, matrixExpected(key, container, true),
+        key + '/' + container + ' 编辑态行为不符，实际 ' + JSON.stringify(got));
+      n++;
+    });
+  });
+  assert.strictEqual(n, 28, '应覆盖 28 个编辑态组合');
+});
+
+test('行为矩阵：文件夹内 folder 子项保持原入口顺序差异', function () {
+  const cfg = loadIndexConfigForJump();
+  // 非编辑态：launcher 返回 folder 但页面不处理 → 无行为
+  assert.deepStrictEqual(matrixRun(cfg, MATRIX_ITEMS.folder, 'folder', false), []);
+  // 编辑态：打开设置面板（与 _handleFolderItemTap 的 folderEditing 分支一致）
+  assert.deepStrictEqual(matrixRun(cfg, MATRIX_ITEMS.folder, 'folder', true), ['settings']);
+  // 桌面同款 folder 仍打开文件夹面板，两种情况必须不同
+  assert.deepStrictEqual(matrixRun(cfg, MATRIX_ITEMS.folder, 'desktop', false), ['folder']);
+});
+
+// 已知缺陷：以下为当前代码的真实缺陷，阶段 2 闸门收口到管线后启用。
+// 阶段 0 不把它们写成「期望双发」，避免把 bug 固化为安全网。
+skip('行为矩阵：文章图标连点只响应第一个（阶段 2 启用）');
+skip('行为矩阵：文章+小程序混点只响应第一个（阶段 2 启用）');
+skip('行为矩阵：文章打开失败 errMsg 含 cancel 时静默（阶段 2 启用）');
+
 console.log('\n汇总: PASS=' + passed + '  SKIP=' + skipped + '  FAIL=' + failed);

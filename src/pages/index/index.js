@@ -10,6 +10,7 @@ const storage = require('../../services/storage.js');
 const features = require('../../registry/features.js');
 const themeFeature = require('../../features/theme.js');
 const launcher = require('../../services/launcher.js');
+const iconAction = require('../../services/icon-action.js');
 const names = require('../../services/names.js');
 const appItem = require('../../model/app-item.js');
 const itemKinds = require('../../registry/item-kinds.js');
@@ -1074,31 +1075,15 @@ Page({
     if (!item) return;
     // 找到真实图标后再标记已处理，避免 id 暂时找不到时把真实 tap 也一起吞掉。
     this._tapHandledInTouch = true;
-    const kind = appItem.detectKind(item);
-
-    // 系统功能图标：点击行为由 system-features 注册表的 launch 接口决定，
-    // 与具体功能解耦（设置/定时/未来子应用各自实现），不进编辑态
-    if (kind === 'system') {
-      const feature = systemFeatures.get(item.id);
-      if (feature && typeof feature.launch === 'function') feature.launch(this, item);
-      return;
-    }
-
-    // 文件夹一律打开文件夹面板；主屏处于编辑态时，内部图标也进入抖动编辑态
-    if (kind === 'folder') {
-      this.setFolder(JSON.parse(JSON.stringify(item)), { editing: this.data.editing });
-      return;
-    }
-
-    // 编辑态：点击普通图标打开设置面板
-    if (this.data.editing) {
-      this.openSetting(JSON.parse(JSON.stringify(item)));
-      return;
-    }
-    // 非编辑态：跳转统一收口到 launcher。
-    // 文章图标已改为纯 tap 分支（WXML 无 touchmove/touchend 兜底），
-    // 点击态由微信在同步 tap 栈中授予，直接跳转即可。
-    this.launchApp(item);
+    // 分派收口到 icon-action 管线；本阶段管线按 container 原样复刻下述顺序，行为零变化。
+    // container 阶段 1 固定 desktop（桌面/Dock/搜索共用本入口，管线仅用其区分 folder 容器）；
+    // 阶段 3 入口合并时再精确化。longPressed 已由上面守卫拦截，传入仅作显式化。
+    return iconAction.activate(this, item, {
+      editing: this.data.editing,
+      container: 'desktop',
+      longPressed: !!this._itemDidLongPress,
+      source: 'tap'
+    });
   },
 
   // 按 kind 的 fields 元数据生成扩展字段（当前内置类型均为空，面板外观不变）
@@ -1681,18 +1666,14 @@ Page({
     const item = this.data.folder && this.data.folder.children[index];
     if (!item) return;
     this._tapHandledInTouch = true;
-    // 系统功能图标：与桌面一致，点击行为由注册表 launch 决定
-    if (appItem.detectKind(item) === 'system') {
-      const feature = systemFeatures.get(item.id);
-      if (feature && typeof feature.launch === 'function') feature.launch(this, item);
-      return;
-    }
-    if (this.data.folderEditing) {
-      this.openSetting(JSON.parse(JSON.stringify(item)));
-      return;
-    }
-    // 文章图标已改为纯 tap 分支（WXML 无 touchmove/touchend 兜底），直接跳转
-    this.launchApp(item);
+    // 分派收口到 icon-action 管线；container='folder' 时管线原样复刻本入口顺序
+    // （system → folderEditing → launch，无 folder 嵌套分支），行为零变化。
+    return iconAction.activate(this, item, {
+      editing: this.data.folderEditing,
+      container: 'folder',
+      longPressed: !!this._folderItemDidLongPress,
+      source: 'tap'
+    });
   },
 
   // tap 未送达时的延后兜底，与桌面一致（drag.js 延后调用，本轮 tap 未处理才调）。
