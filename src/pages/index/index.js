@@ -9,7 +9,6 @@ const {
 const storage = require('../../services/storage.js');
 const features = require('../../registry/features.js');
 const themeFeature = require('../../features/theme.js');
-const launcher = require('../../services/launcher.js');
 const iconAction = require('../../services/icon-action.js');
 const names = require('../../services/names.js');
 const appItem = require('../../model/app-item.js');
@@ -1384,14 +1383,14 @@ Page({
     });
   },
 
-  // 跳转逻辑已收口到 services/launcher.js，页面保留薄封装兼容其它调用点。
-  // 行为逐字不变：短链优先、AppID 兜底、无链接提示、cancel/TAP gesture 静默。
-  // 跳转闸门：上一跳还没结束（确认框未处理 / 页面未切走 / 未返回）时丢弃本次点击，
-  // 避免快速连点第二个图标时发出第二个请求而被微信拒绝、弹出「打开失败」。
-  // 系统图标、文件夹、编辑态在 _handleItemTap 里已分流，不经过这里，不受影响。
+  // 跳转逻辑已收口到 icon-action 管线（阶段 2）。本方法保留为兼容薄封装：
+  // 闸门置位/检查、kind 分派、io 适配全部在管线内，页面不再写任何 kind 判断。
   launchApp(item) {
-    if (this._isJumping()) return { action: 'busy' };
-    return launcher.launch(item, this);
+    return iconAction.activate(this, item, {
+      editing: false,
+      container: 'desktop',
+      source: 'compat'
+    });
   },
 
   onDockTap(e) {

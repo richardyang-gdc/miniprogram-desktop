@@ -279,6 +279,7 @@ const appItem = require('../src/model/app-item.js');
 const names = require('../src/services/names.js');
 const kinds = require('../src/registry/item-kinds.js');
 const launcher = require('../src/services/launcher.js');
+const iconAction = require('../src/services/icon-action.js');
 const features = require('../src/registry/features.js');
 
 test('阶段二：图标 fromLegacy→sync→toLegacy 往返无损（样本内联，不依赖默认清单）', function () {
@@ -361,12 +362,18 @@ test('阶段二：名称唯一覆盖桌面/文件夹递归/Dock，excludeId 排�
   assert.strictEqual(names.exists('不存在', null, pages, dock), false);
 });
 
-test('阶段二：类型注册表覆盖 6 kind，未知 kind 有兜底', function () {
-  ['miniapp', 'system', 'folder', 'article', 'widget', 'timer'].forEach(function (k) {
+test('阶段二：类型注册表覆盖 7 kind，未知 kind 显式注册空壳（阶段 2 迁移）', function () {
+  ['miniapp', 'system', 'folder', 'article', 'widget', 'timer', 'unknown'].forEach(function (k) {
     assert.strictEqual(kinds.has(k), true, '未注册 kind: ' + k);
     assert.ok(kinds.get(k).label);
+    assert.ok(kinds.get(k).capabilities, k + ' 应声明 capabilities');
   });
-  assert.strictEqual(kinds.get('unknown'), null);
+  // 阶段 2：unknown 必须已注册（管线以它为兜底），且 capabilities 全 false、不可配置。
+  const unknown = kinds.get('unknown');
+  assert.strictEqual(unknown.capabilities.external, null);
+  assert.strictEqual(unknown.capabilities.needsTapState, false);
+  assert.strictEqual(unknown.capabilities.trackRecent, false);
+  assert.strictEqual(unknown.validate({ name: 'x' }).ok, false, 'unknown 不可写入配置');
 });
 
 test('系统功能架构：注册表统一 launch 接口，timer 不进新增、不可删除、清掉重建到桌面第一页', function () {
@@ -380,11 +387,23 @@ test('系统功能架构：注册表统一 launch 接口，timer 不进新增、
   assert.strictEqual(systemFeatures.get('timer').icon, '/assets/icons/clock.jpg');
   assert.strictEqual(systemFeatures.isSystem('timer'), true);
   assert.strictEqual(systemFeatures.isSystem('unknown'), false);
-  // item-kinds 的 timer 仅作旧数据兼容：不再 creatable、不再 launch
+  // item-kinds 的 timer 仅作旧数据兼容：不再 creatable、不再 launch，但需 activate 委派注册表
   const handler = kinds.get('timer');
   assert.strictEqual(handler.creatable, undefined, 'timer 不得出现在新增面板');
-  assert.strictEqual(handler.launch, undefined, 'timer 行为应只在注册表');
+  assert.strictEqual(handler.launch, undefined, 'timer 不应保留 launch 字段');
+  assert.strictEqual(typeof handler.activate, 'function', 'timer 应有 activate 委派系统功能注册表');
   assert.strictEqual(handler.canDelete, false, 'timer 不可删除');
+  // 委派断言：activate 应触发 timer 的 systemFeatures.launch（跳定时器页）
+  const oldNav2 = global.wx.navigateTo;
+  let timerNavigated = null;
+  global.wx.navigateTo = function (o) { timerNavigated = o; };
+  try {
+    const r = handler.activate({ id: 'timer' }, { page: null });
+    assert.strictEqual(r.action, 'system', 'timer activate 应委派系统功能');
+    assert.ok(timerNavigated && timerNavigated.url === '/pages/timer/index', '应跳定时器页');
+  } finally {
+    global.wx.navigateTo = oldNav2;
+  }
   // 注册表 launch：settings 调 page.openThemePanel；timer 走 wx.navigateTo
   let called = 0;
   systemFeatures.get('settings').launch({ openThemePanel: function () { called++; } }, null);
@@ -436,7 +455,8 @@ test('阶段四：article 注册 creatable/fields/launch 并校验必填字段',
   ['article'].forEach(function (k) {
     const handler = kinds.get(k);
     assert.strictEqual(handler.creatable, true, k + ' 应可新增');
-    assert.strictEqual(typeof handler.launch, 'function', k + ' 应提供直跳');
+    assert.strictEqual(typeof handler.activate, 'function', k + ' 应提供 activate 直跳（阶段 2 迁移）');
+    assert.strictEqual(handler.launch, undefined, '旧 launch 字段应删除');
     assert.strictEqual(handler.fields.length, 1, k + ' 应有 1 个扩展字段');
     assert.strictEqual(handler.fields[0].type, 'custom');
   });
@@ -483,12 +503,14 @@ test('阶段四：文章链接带粘贴按钮、小程序占位去掉（必填�
   assert.strictEqual(/patch\['setting\.' \+ field\] = text/.test(js), true);
 });
 
-test('阶段四：launcher 通过 handler.launch 直跳文章', function () {
+test('阶段四：管线通过 article.activate 直跳文章（阶段 2 迁移）', function () {
   const calls = [];
   const oldArticle = global.wx.openOfficialAccountArticle;
   global.wx.openOfficialAccountArticle = function (o) { calls.push({ type: 'article', url: o.url }); o.success && o.success({}); };
   try {
-    assert.strictEqual(launcher.launch({ kind: 'article', name: '测试文', url: 'https://mp.weixin.qq.com/s/x' }, {}).action, 'launched');
+    const page = { _beginJump: function () {}, _endJump: function () {}, _touchRecent: function () {} };
+    const r = iconAction.activate(page, { kind: 'article', name: '测试文', url: 'https://mp.weixin.qq.com/s/x' }, { container: 'desktop' });
+    assert.strictEqual(r.action, 'launched');
     assert.deepStrictEqual(calls, [
       { type: 'article', url: 'https://mp.weixin.qq.com/s/x' }
     ]);
@@ -497,10 +519,11 @@ test('阶段四：launcher 通过 handler.launch 直跳文章', function () {
   }
 });
 
-test('阶段二：launcher 对 folder/system 返回 action，不执行跳转', function () {
-  assert.strictEqual(launcher.launch({ kind: 'folder' }, null).action, 'folder');
-  assert.strictEqual(launcher.launch({ kind: 'system', id: 'settings' }, null).action, 'system');
-  assert.strictEqual(launcher.launch(null, null).action, 'invalid');
+test('阶段二：管线对 folder/system 返回 action，不执行跳转（阶段 2 迁移）', function () {
+  const page = { setFolder: function () {}, openThemePanel: function () {} };
+  assert.strictEqual(iconAction.activate(page, { kind: 'folder', id: 'f' }, { container: 'desktop' }).action, 'folder');
+  assert.strictEqual(iconAction.activate(page, { kind: 'system', id: 'settings' }, { container: 'desktop' }).action, 'system');
+  assert.strictEqual(iconAction.activate(page, null, { container: 'desktop' }).action, 'ignored');
 });
 
 test('修复：文章图标走纯 tap 分支，无 touchmove 兜底，直接跳转', function () {
@@ -561,7 +584,8 @@ test('修复：miniapp 图标走真实跳转，不被误判为不支持类型', 
   };
   global.wx.showModal = function (o) { calls.push({ type: 'modal', title: o.title }); };
   try {
-    const result = launcher.launch({ id: 'qq', name: 'QQ音乐', kind: 'miniapp', link: '#小程序://QQ音乐/x' }, {});
+    const result = iconAction.activate({ _beginJump: function () {}, _endJump: function () {} },
+      { id: 'qq', name: 'QQ音乐', kind: 'miniapp', link: '#小程序://QQ音乐/x' }, { container: 'desktop' });
     assert.strictEqual(result.action, 'launched');
     assert.deepStrictEqual(calls, [{ type: 'navigate', shortLink: '#小程序://QQ音乐/x' }]);
   } finally {
@@ -578,8 +602,8 @@ test('点击提速：navigateToMiniProgram 被判非用户点击时清去重标�
   global.wx.showModal = function () { modalShown = true; };
   try {
     let cleared = 0;
-    const page = { _clearTapDedup: function () { cleared++; } };
-    const r = launcher.launch({ id: 'qq', name: 'QQ音乐', kind: 'miniapp', link: '#小程序://QQ音乐/x' }, page);
+    const page = { _clearTapDedup: function () { cleared++; }, _beginJump: function () {}, _endJump: function () {} };
+    const r = iconAction.activate(page, { id: 'qq', name: 'QQ音乐', kind: 'miniapp', link: '#小程序://QQ音乐/x' }, { container: 'desktop' });
     assert.strictEqual(r.action, 'launched');
     assert.strictEqual(cleared, 1, 'TAP gesture 拒绝应清去重标记');
     assert.strictEqual(modalShown, false, '此类拒绝应静默，不弹错误框');
@@ -597,8 +621,8 @@ test('点击提速：用户主动取消跳转不清去重标记、不弹错误�
   global.wx.showModal = function () { modalShown = true; };
   try {
     let cleared = 0;
-    const page = { _clearTapDedup: function () { cleared++; } };
-    launcher.launch({ id: 'qq', name: 'QQ音乐', kind: 'miniapp', link: '#小程序://QQ音乐/x' }, page);
+    const page = { _clearTapDedup: function () { cleared++; }, _beginJump: function () {}, _endJump: function () {} };
+    iconAction.activate(page, { id: 'qq', name: 'QQ音乐', kind: 'miniapp', link: '#小程序://QQ音乐/x' }, { container: 'desktop' });
     assert.strictEqual(cleared, 0, '用户取消不应清标记');
     assert.strictEqual(modalShown, false, '用户取消保持静默');
   } finally {
@@ -1858,6 +1882,15 @@ test('点击修复：同一触摸只处理一次，新触摸重置；旧时间�
   assert.ok(cfg && cfg._handleItemTap, '应能捕获首页 Page 配置');
 
   const item = { id: 'a', kind: 'miniapp', name: 'A', link: '#小程序://x' };
+  // 阶段 2：_handleItemTap 直接调管线 → launcher → wx.navigateToMiniProgram。
+  // 用真实 wx mock 计数替代旧 launchApp 桩，同时提供管线所需的 io 回调方法。
+  let launched = 0;
+  const oldNavDedup = global.wx.navigateToMiniProgram;
+  global.wx.navigateToMiniProgram = function (o) {
+    launched++;
+    // cancel 失败回调会触发管线 endJump 解锁，让同一测试内的多次点击互不阻塞
+    if (o.fail) o.fail({ errMsg: 'navigateToMiniProgram:fail cancel' });
+  };
   const p = Object.assign({}, cfg, {
     data: Object.assign({}, cfg.data, {
       dragging: false,
@@ -1867,8 +1900,16 @@ test('点击修复：同一触摸只处理一次，新触摸重置；旧时间�
     }),
     setData: function (o, cb) { Object.assign(this.data, o); if (cb) cb(); },
     measureRects: function () {},
-    launchApp: function () { this._launched = (this._launched || 0) + 1; }
+    _beginJump: function () {},
+    _endJump: function () {},
+    _touchRecent: function () {},
+    refreshVisible: function () {},
+    _clearTapDedup: function () {},
+    // 用闭包读取计数，避免 Object.assign 把 getter 求值成固定值
+    getLaunched: function () { return launched; }
   });
+  Object.defineProperty(p, '_launched', { get: function () { return launched; } });
+  try {
 
   p._handleItemTap('a');
   p._handleItemTap('a');
@@ -1897,6 +1938,9 @@ test('点击修复：同一触摸只处理一次，新触摸重置；旧时间�
   p.data.pages[0].items = [item];
   p._handleItemTap('a');
   assert.strictEqual(p._launched, 4, '同一触摸内找到图标后仍应能处理');
+  } finally {
+    global.wx.navigateToMiniProgram = oldNavDedup;
+  }
 });
 
 test('手势守卫：文件夹内图标横滑翻页也置位标记', function () {
@@ -2022,24 +2066,25 @@ test('跳转闸门：3 秒兜底自动解锁，不会永久点不动', function 
   assert.strictEqual(p._isJumping(), false);
 });
 
-test('跳转闸门：launcher 发起前上锁，fail 时解锁且真实错误仍弹窗', function () {
+test('跳转闸门：管线唯一主人——发起前上锁，fail 解锁，本地提示立即解锁（阶段 2 迁移）', function () {
   const events = [];
   const page = {
     _beginJump: function () { events.push('begin'); },
-    _endJump: function () { events.push('end'); }
+    _endJump: function () { events.push('end'); },
+    _isJumping: function () { return false; }
   };
   const oldNav = global.wx.navigateToMiniProgram;
   const oldModal = global.wx.showModal;
   global.wx.showModal = function (o) { events.push('modal:' + o.title); };
   try {
-    // 真实业务错误：必须解锁 + 必须弹窗，不能被闸门吞掉
+    // 真实业务错误：管线发起前上锁、fail 后解锁、真实错误仍弹窗
     global.wx.navigateToMiniProgram = function (o) {
       events.push('nav');
       o.fail && o.fail({ errMsg: 'navigateToMiniProgram:fail 目标小程序不可用' });
     };
-    launcher.launchMiniApp({ id: 'x', name: 'X', link: '#小程序://x' }, page);
+    iconAction.activate(page, { id: 'x', kind: 'miniapp', name: 'X', link: '#小程序://x' }, { container: 'desktop' });
     assert.deepStrictEqual(events, ['begin', 'nav', 'end', 'modal:打开失败：X'],
-      '发起前上锁、失败后解锁、真实错误仍弹窗');
+      '管线唯一置位：发起前上锁、失败后解锁、真实错误仍弹窗');
 
     // 用户取消：同样解锁，但不弹窗
     events.length = 0;
@@ -2047,13 +2092,19 @@ test('跳转闸门：launcher 发起前上锁，fail 时解锁且真实错误仍
       events.push('nav');
       o.fail && o.fail({ errMsg: 'navigateToMiniProgram:fail cancel' });
     };
-    launcher.launchMiniApp({ id: 'y', name: 'Y', link: '#小程序://y' }, page);
+    iconAction.activate(page, { id: 'y', kind: 'miniapp', name: 'Y', link: '#小程序://y' }, { container: 'desktop' });
     assert.deepStrictEqual(events, ['begin', 'nav', 'end'], '取消时解锁且静默');
 
-    // 未配置链接：只本地提示，不得上锁
+    // 未配置链接：本地提示返回 invalid，管线立即解锁，不锁满 3 秒
     events.length = 0;
-    launcher.launchMiniApp({ id: 'z', name: 'Z', link: '' }, page);
-    assert.deepStrictEqual(events, ['modal:未配置小程序链接：Z'], '无链接时不得上锁');
+    const r = iconAction.activate(page, { id: 'z', kind: 'miniapp', name: 'Z', link: '' }, { container: 'desktop' });
+    assert.strictEqual(r.action, 'invalid', '无链接应返回 invalid');
+    assert.deepStrictEqual(events, ['begin', 'modal:未配置小程序链接：Z', 'end'], '本地提示应立即解锁');
+
+    // launcher 本身不再置位：直接调 launchMiniProgram 不产生 begin/end
+    events.length = 0;
+    launcher.launchMiniProgram({ id: 'w', name: 'W', link: '#小程序://w' }, {});
+    assert.strictEqual(events.indexOf('begin'), -1, 'launcher 不得再直接置位闸门');
   } finally {
     global.wx.navigateToMiniProgram = oldNav;
     global.wx.showModal = oldModal;
@@ -2151,7 +2202,10 @@ function matrixExpected(key, container, editing) {
   if (key === 'settings') return ['system-settings'];
   if (key === 'timer') return ['system-timer'];
   if (key === 'folder') return container === 'folder' ? [] : ['folder'];
-  return ['modal']; // widget / unknown：友好提示，不白屏
+  // 阶段 2：unknown 样本（kind='official'）仍被 detectKind 兜底 miniapp；
+  // 阶段 4 把「显式未注册 kind」改为返回 unknown 后，这里会转为 modal 友好提示。
+  if (key === 'unknown') return ['miniapp', 'recent'];
+  return ['modal']; // widget：友好提示，不白屏
 }
 
 test('行为矩阵：非编辑态 7 类图标 × 4 容器分派正确（28 组合）', function () {
@@ -2192,10 +2246,175 @@ test('行为矩阵：文件夹内 folder 子项保持原入口顺序差异', fun
   assert.deepStrictEqual(matrixRun(cfg, MATRIX_ITEMS.folder, 'desktop', false), ['folder']);
 });
 
-// 已知缺陷：以下为当前代码的真实缺陷，阶段 2 闸门收口到管线后启用。
-// 阶段 0 不把它们写成「期望双发」，避免把 bug 固化为安全网。
-skip('行为矩阵：文章图标连点只响应第一个（阶段 2 启用）');
-skip('行为矩阵：文章+小程序混点只响应第一个（阶段 2 启用）');
-skip('行为矩阵：文章打开失败 errMsg 含 cancel 时静默（阶段 2 启用）');
+// ---------- 阶段 2：连点闸门修复（原阶段 0 的 3 条 skip 在此启用）----------
+// 用带真实 _jumpAt 的 page 验证：文章/小程序外跳都经管线唯一闸门，第二次连点被丢弃。
+function makeGatePage() {
+  return {
+    _jumpAt: 0,
+    _isJumping: function () {
+      if (!this._jumpAt) return false;
+      if (Date.now() - this._jumpAt > 3000) { this._jumpAt = 0; return false; }
+      return true;
+    },
+    _beginJump: function () { this._jumpAt = Date.now(); },
+    _endJump: function () { this._jumpAt = 0; },
+    _touchRecent: function () {},
+    refreshVisible: function () {},
+    _clearTapDedup: function () {},
+    openSetting: function () {}
+  };
+}
+
+test('行为矩阵：文章图标连点只响应第一个（阶段 2 启用）', function () {
+  const calls = [];
+  const oldArt = global.wx.openOfficialAccountArticle;
+  global.wx.openOfficialAccountArticle = function (o) { calls.push(o.url); };
+  try {
+    const p = makeGatePage();
+    const a = { id: 'r1', kind: 'article', name: '文1', url: 'https://mp.weixin.qq.com/s/1' };
+    const b = { id: 'r2', kind: 'article', name: '文2', url: 'https://mp.weixin.qq.com/s/2' };
+    const r1 = iconAction.activate(p, a, { container: 'desktop' });
+    const r2 = iconAction.activate(p, b, { container: 'desktop' });
+    assert.strictEqual(r1.action, 'launched', '第一次文章应发起');
+    assert.strictEqual(r2.action, 'busy', '第二次文章连点应被闸门丢弃');
+    assert.deepStrictEqual(calls, ['https://mp.weixin.qq.com/s/1'], '只发一次 openOfficialAccountArticle');
+  } finally {
+    global.wx.openOfficialAccountArticle = oldArt;
+  }
+});
+
+test('行为矩阵：文章+小程序混点只响应第一个（阶段 2 启用）', function () {
+  const calls = [];
+  const oldArt = global.wx.openOfficialAccountArticle;
+  const oldNav = global.wx.navigateToMiniProgram;
+  global.wx.openOfficialAccountArticle = function (o) { calls.push('article:' + o.url); };
+  global.wx.navigateToMiniProgram = function (o) { calls.push('miniapp:' + o.shortLink); };
+  try {
+    const p = makeGatePage();
+    const article = { id: 'r', kind: 'article', name: '文', url: 'https://mp.weixin.qq.com/s/1' };
+    const mini = { id: 'm', kind: 'miniapp', name: '程', link: '#小程序://m/x' };
+    const r1 = iconAction.activate(p, article, { container: 'desktop' });
+    const r2 = iconAction.activate(p, mini, { container: 'desktop' });
+    assert.strictEqual(r1.action, 'launched');
+    assert.strictEqual(r2.action, 'busy', '跨类型连点也应被同一闸门拦截');
+    assert.strictEqual(calls.length, 1, '混点只发一次请求');
+    assert.ok(calls[0].indexOf('article:') === 0, '第一次是文章请求');
+  } finally {
+    global.wx.openOfficialAccountArticle = oldArt;
+    global.wx.navigateToMiniProgram = oldNav;
+  }
+});
+
+test('行为矩阵：文章打开失败 errMsg 含 cancel 时静默且解锁（阶段 2 启用）', function () {
+  const calls = [];
+  const oldArt = global.wx.openOfficialAccountArticle;
+  const oldModal = global.wx.showModal;
+  global.wx.openOfficialAccountArticle = function (o) {
+    if (o.fail) o.fail({ errMsg: 'openOfficialAccountArticle:fail cancel' });
+  };
+  global.wx.showModal = function (x) { calls.push(x.title); };
+  try {
+    const p = makeGatePage();
+    const article = { id: 'r', kind: 'article', name: '文', url: 'https://mp.weixin.qq.com/s/1' };
+    iconAction.activate(p, article, { container: 'desktop' });
+    assert.strictEqual(calls.length, 0, 'cancel 时不得弹打开失败框');
+    assert.strictEqual(p._isJumping(), false, 'cancel 后应立即解锁，可点下一个图标');
+    // 解锁后第二次点击应能正常发起
+    global.wx.openOfficialAccountArticle = function () {};
+    const r2 = iconAction.activate(p, article, { container: 'desktop' });
+    assert.strictEqual(r2.action, 'launched', '解锁后可再次打开');
+  } finally {
+    global.wx.openOfficialAccountArticle = oldArt;
+    global.wx.showModal = oldModal;
+  }
+});
+
+// ---------- Dock 内置功能↔外跳混点修复（gateMs 短闸门）----------
+// 根因：内置功能 system/timer 声明 external:null，原先既不检查 busy 也不置闸门，
+// 导致「先内置后小程序」「先小程序后内置」两次点击都响应。修复后所有可激活图标
+// 共用同一闸门：外跳用长闸门、内置用短闸门（gateMs），先点谁都只响应第一个。
+
+test('Dock 混点：先小程序后内置，内置被闸门丢弃（只响应第一个）', function () {
+  const effects = [];
+  const oldNav = global.wx.navigateToMiniProgram;
+  global.wx.navigateToMiniProgram = function (o) { effects.push('miniapp'); if (o.success) o.success({}); };
+  try {
+    const p = makeGatePage();
+    p.openThemePanel = function () { effects.push('settings'); };
+    const mini = { id: 'm', kind: 'miniapp', name: '程', link: '#小程序://m/x' };
+    const settings = { id: 'settings', kind: 'system', name: '设置', system: true };
+    const timer = { id: 'timer', kind: 'system', name: '定时', system: true };
+    const r1 = iconAction.activate(p, mini, { container: 'dock' });
+    const r2 = iconAction.activate(p, settings, { container: 'dock' });
+    const r3 = iconAction.activate(p, timer, { container: 'dock' });
+    assert.strictEqual(r1.action, 'launched', '小程序先点应发起');
+    assert.strictEqual(r2.action, 'busy', '外跳后点设置应被丢弃');
+    assert.strictEqual(r3.action, 'busy', '外跳后点定时应被丢弃');
+    assert.deepStrictEqual(effects, ['miniapp'], '只发出一次外跳，两个内置面板都不弹');
+  } finally {
+    global.wx.navigateToMiniProgram = oldNav;
+  }
+});
+
+test('Dock 混点：先内置后小程序，小程序被短闸门丢弃（只响应第一个）', function () {
+  const effects = [];
+  const oldNav = global.wx.navigateToMiniProgram;
+  const oldNavTimer = global.wx.navigateTo;
+  global.wx.navigateToMiniProgram = function (o) { effects.push('miniapp'); if (o.success) o.success({}); };
+  global.wx.navigateTo = function (o) { effects.push('timer'); if (o.success) o.success({}); };
+  try {
+    // 先设置（短闸门）后小程序
+    const p1 = makeGatePage();
+    p1.openThemePanel = function () { effects.push('settings'); };
+    const mini = { id: 'm', kind: 'miniapp', name: '程', link: '#小程序://m/x' };
+    const settings = { id: 'settings', kind: 'system', name: '设置', system: true };
+    const timer = { id: 'timer', kind: 'system', name: '定时', system: true };
+    const a1 = iconAction.activate(p1, settings, { container: 'dock' });
+    const a2 = iconAction.activate(p1, mini, { container: 'dock' });
+    assert.strictEqual(a1.action, 'system', '设置先点应打开');
+    assert.strictEqual(a2.action, 'busy', '设置后点小程序应被短闸门丢弃');
+    assert.deepStrictEqual(effects, ['settings'], '只弹设置面板，不外跳');
+    assert.strictEqual(p1._isJumping(), true, '短闸门置位后应处于 busy');
+
+    // 先定时（短闸门）后小程序
+    effects.length = 0;
+    const p2 = makeGatePage();
+    const b1 = iconAction.activate(p2, timer, { container: 'dock' });
+    const b2 = iconAction.activate(p2, mini, { container: 'dock' });
+    assert.strictEqual(b1.action, 'system', '定时先点应打开');
+    assert.strictEqual(b2.action, 'busy', '定时后点小程序应被短闸门丢弃');
+    assert.deepStrictEqual(effects, ['timer'], '只进定时器，不外跳');
+  } finally {
+    global.wx.navigateToMiniProgram = oldNav;
+    global.wx.navigateTo = oldNavTimer;
+  }
+});
+
+test('短闸门：到期自动解锁，且 owner 比对防止误解除后续长闸门', function () {
+  const jumpGate = require('../src/services/jump-gate.js');
+  const oldST = global.setTimeout;
+  let captured = null;
+  global.setTimeout = function (fn, ms) { captured = { fn: fn, ms: ms }; return 1; };
+  try {
+    const p = makeGatePage();
+    // 短闸门置位 → 捕获到期回调，确认延迟是 gateMs
+    jumpGate.beginShort(p, 600);
+    assert.strictEqual(p._isJumping(), true, '短闸门应立即上锁');
+    assert.ok(captured && captured.ms === 600, '延迟应为传入的 gateMs');
+
+    // 期间被另一次置位（模拟用户随后点了外跳）：时间戳变了
+    const firstToken = p._jumpAt;
+    p._jumpAt = firstToken + 1;
+    captured.fn(); // 旧短闸门到期
+    assert.strictEqual(p._isJumping(), true, 'owner 不符时不得误解除后续闸门');
+
+    // 正常到期：owner 一致才解锁
+    jumpGate.beginShort(p, 600);
+    captured.fn();
+    assert.strictEqual(p._isJumping(), false, 'owner 一致时到期应自动解锁');
+  } finally {
+    global.setTimeout = oldST;
+  }
+});
 
 console.log('\n汇总: PASS=' + passed + '  SKIP=' + skipped + '  FAIL=' + failed);

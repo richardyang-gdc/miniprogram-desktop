@@ -1,13 +1,23 @@
 /**
  * 图标类型注册表（阶段二）
  *
- * 每个 kind 提供：label / defaults / validate / fields / canDelete / creatable。
- * miniapp / system / folder 首期实现；阶段四 4.1 补全 article 的
- * 字段元数据与 launch（微信官方 API 直接跳转）；widget 仍为空壳。
- * 未注册 kind 由 launcher 兜底，不白屏。
+ * 每个 kind 提供：label / defaults / validate / fields / canDelete / creatable，
+ * 以及激活管线所需的 capabilities / activate。
  *
- * 注意：本注册表不 require app-item，避免循环依赖；launch 只调 wx API 与 page 回调。
+ * capabilities 声明行为，由 icon-action 管线据此决定是否套跳转闸门：
+ *   external      'miniProgram' | 'article' | 'webview' | null —— 会离开本小程序则自动套闸门
+ *   needsTapState boolean —— 是否必须在同步 tap 栈调用
+ *   trackRecent   boolean —— 成功后写最近使用
+ *   editBehavior  'settings' | 'activate' —— 编辑态点击行为
+ *
+ * activate(item, ctx) 由管线调用，ctx 提供 page / editing / container /
+ * launchMiniApp / touchRecent / clearTapDedup / endJump。
+ *
+ * 注意：本注册表不 require app-item / launcher，避免循环依赖；miniapp 的跳转
+ * 由管线通过 ctx.launchMiniApp 注入。此文件只调 wx API 与 ctx 回调。
  */
+
+const systemFeatures = require('./system-features.js');
 
 const HANDLERS = {
   miniapp: {
@@ -15,6 +25,12 @@ const HANDLERS = {
     label: '小程序',
     canDelete: true,
     creatable: true,
+    capabilities: {
+      external: 'miniProgram',
+      needsTapState: true,
+      trackRecent: true,
+      editBehavior: 'settings'
+    },
     defaults: function () {
       return {
         type: 'app', name: '', link: '', icon: '',
@@ -27,13 +43,27 @@ const HANDLERS = {
       return { ok: true };
     },
     // 阶段二字段区仍用现有写死控件，fields 先留元数据供阶段四扩展
-    fields: []
+    fields: [],
+    activate: function (item, ctx) {
+      // 跳转在 launcher 内异步完成；闸门置位/解锁已在管线与 ctx.endJump 内接线。
+      // 返回 launched：无论本地提示还是真实跳转，都由管线按 action 决定是否解锁。
+      return ctx.launchMiniApp(item);
+    }
   },
 
   system: {
     id: 'system',
     label: '系统功能',
     canDelete: false,
+    capabilities: {
+      external: null,
+      needsTapState: false,
+      trackRecent: false,
+      editBehavior: 'activate',
+      // 内置功能也参与连点闸门：本地操作很快结束，用短闸门自动解锁。
+      // 与小程序/文章共用同一闸门，避免「内置↔外跳」混点时两次都响应。
+      gateMs: 600
+    },
     defaults: function () {
       return {
         type: 'app', name: '设置', icon: '/assets/icons/settings.png',
@@ -41,18 +71,46 @@ const HANDLERS = {
       };
     },
     validate: function () { return { ok: true }; },
-    fields: []
+    fields: [],
+    activate: function (item, ctx) {
+      const feature = systemFeatures.get(item.id);
+      if (feature && typeof feature.launch === 'function') {
+        feature.launch(ctx.page, item);
+        return { action: 'system' };
+      }
+      return { action: 'ignored' };
+    }
   },
 
   folder: {
     id: 'folder',
     label: '文件夹',
     canDelete: true,
+    capabilities: {
+      external: null,
+      needsTapState: false,
+      trackRecent: false,
+      editBehavior: 'activate'
+    },
     defaults: function () {
       return { type: 'folder', name: '文件夹', children: [] };
     },
     validate: function () { return { ok: true }; },
-    fields: []
+    fields: [],
+    activate: function (item, ctx) {
+      // 容器差异封装在 handler 内，管线不写死 kind === 'folder'。
+      // container === 'folder'：文件夹内不允许嵌套，编辑态进设置，非编辑态无响应（保持原入口顺序）。
+      if (ctx.container === 'folder') {
+        if (ctx.editing) {
+          ctx.page.openSetting(JSON.parse(JSON.stringify(item)));
+          return { action: 'settings' };
+        }
+        return { action: 'ignored' };
+      }
+      // 桌面 / Dock / 搜索：一律打开文件夹面板，编辑态同步抖动。
+      ctx.page.setFolder(JSON.parse(JSON.stringify(item)), { editing: ctx.editing });
+      return { action: 'folder' };
+    }
   },
 
   article: {
@@ -60,6 +118,12 @@ const HANDLERS = {
     label: '文章',
     canDelete: true,
     creatable: true,
+    capabilities: {
+      external: 'article',
+      needsTapState: true,
+      trackRecent: true,
+      editBehavior: 'settings'
+    },
     defaults: function () {
       return { type: 'app', name: '', icon: '', glyph: '文', from: '#A6BBD0', to: '#718FA8', url: '' };
     },
@@ -81,30 +145,38 @@ const HANDLERS = {
       ]
     }],
     // 微信官方接口：基础库 3.4.8 起，可打开任意公众号文章
-    launch: function (item, page) {
+    activate: function (item, ctx) {
       const url = (item.url || item.link || (item.data && item.data.url) || '').trim();
       if (!url) {
         wx.showModal({ title: '未配置文章', content: '编辑该图标，填写公众号文章链接后再点击。', showCancel: false });
-        return;
+        ctx.endJump(); // 本地提示，立即解锁，不锁满 3 秒
+        return { action: 'invalid' };
       }
       if (typeof wx.openOfficialAccountArticle !== 'function') {
         wx.showModal({ title: '暂不支持', content: '当前微信版本不支持直接打开公众号文章，请升级微信后重试。', showCancel: false });
-        return;
+        ctx.endJump();
+        return { action: 'unsupported' };
       }
       wx.openOfficialAccountArticle({
         url: url,
         success: function (res) {
-          if (res && res.cancel) return;
-          if (page && typeof page._touchRecent === 'function') page._touchRecent(item.id);
+          // 用户取消时并没有真正跳走：必须解锁，否则闸门锁满 3 秒点不动别的图标。
+          if (res && res.cancel) { ctx.endJump(); return; }
+          ctx.touchRecent(item.id);
         },
         fail: function (err) {
+          // 本次外跳已结束：先解锁，再决定是否弹窗（与小程序分支一致）。
+          ctx.endJump();
+          const msg = err && err.errMsg ? err.errMsg : '';
+          if (/cancel/i.test(msg)) return; // 用户取消静默（一致性修复）
           wx.showModal({
             title: '打开失败：' + (item.name || '文章'),
-            content: '请确认链接是有效的公众号文章地址。' + (err && err.errMsg ? err.errMsg : ''),
+            content: '请确认链接是有效的公众号文章地址。' + msg,
             showCancel: false
           });
         }
       });
+      return { action: 'launched' };
     }
   },
 
@@ -112,21 +184,42 @@ const HANDLERS = {
     id: 'widget',
     label: '组件',
     canDelete: true,
+    capabilities: {
+      external: null,
+      needsTapState: false,
+      trackRecent: false,
+      editBehavior: 'settings'
+    },
     defaults: function () {
       return { type: 'app', name: '', glyph: '件', from: '#C2C6C9', to: '#949A9F' };
     },
-    // 组件可无 launch：由 launcher 友好提示，不白屏
     validate: function () { return { ok: true }; },
-    fields: []
+    fields: [],
+    activate: function (item, ctx) {
+      wx.showModal({
+        title: '暂不支持',
+        content: '「' + this.label + '」图标即将支持，请先在设置中更换为小程序。',
+        showCancel: false
+      });
+      return { action: 'unsupported' };
+    }
   },
 
   // 定时器：已升级为系统功能图标，由 registry/system-features.js 管理。
   // 此处保留 kind 声明仅为兼容旧数据中残留的 timer 图标（归一化时会被清掉重建）；
-  // 不再 creatable、不再提供 launch（行为统一走系统功能注册表）。
+  // 不再 creatable、不再 launch（行为统一走系统功能注册表）。
   timer: {
     id: 'timer',
     label: '极简定时',
     canDelete: false,
+    capabilities: {
+      external: null,
+      needsTapState: false,
+      trackRecent: false,
+      editBehavior: 'activate',
+      // 同 system：内置功能参与连点闸门，短闸门自动解锁。
+      gateMs: 600
+    },
     defaults: function () {
       return {
         type: 'app', name: '极简定时', icon: '/assets/icons/clock.jpg',
@@ -134,7 +227,43 @@ const HANDLERS = {
       };
     },
     validate: function () { return { ok: true }; },
-    fields: []
+    fields: [],
+    activate: function (item, ctx) {
+      // 遗留兼容：老数据残留的 timer 委派系统功能注册表，避免走空 handler。
+      const feature = systemFeatures.get(item.id);
+      if (feature && typeof feature.launch === 'function') {
+        feature.launch(ctx.page, item);
+        return { action: 'system' };
+      }
+      return { action: 'ignored' };
+    }
+  },
+
+  // 显式声明但未注册的 kind 兜底：阶段 2 就注册（管线第 2 行以它为兜底）。
+  // 空壳 capabilities 全 false；点按友好提示，不白屏。阶段 4 只改 detectKind 的返回值。
+  unknown: {
+    id: 'unknown',
+    label: '该类型',
+    canDelete: true,
+    capabilities: {
+      external: null,
+      needsTapState: false,
+      trackRecent: false,
+      editBehavior: 'settings'
+    },
+    defaults: function () {
+      return { type: 'app', name: '', glyph: '应', from: '#C2C6C9', to: '#949A9F' };
+    },
+    validate: function () { return { ok: false, error: '未知图标类型' }; },
+    fields: [],
+    activate: function (item, ctx) {
+      wx.showModal({
+        title: '暂不支持',
+        content: '「' + this.label + '」图标即将支持，请先在设置中更换为小程序。',
+        showCancel: false
+      });
+      return { action: 'unsupported' };
+    }
   }
 };
 
