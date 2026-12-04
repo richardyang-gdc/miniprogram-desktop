@@ -1,7 +1,7 @@
 {
   "description": "小程序管理器 - iPhone 主屏风格，把小程序当作 App 一样管理",
   "projectname": "miniprogram-manager",
-  "appid": "wx0163d972713c9274",
+  "appid": "wx23d62066b5f67b2e",
   "compileType": "miniprogram",
   "miniprogramRoot": "src/",
   "libVersion": "3.5.0",

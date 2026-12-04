@@ -224,7 +224,7 @@
       focus="{{searchFocus}}"
       bindinput="onSearch"
       bindkeyboardheightchange="onKeyboardHeightChange"
-      placeholder="搜索小程序"
+      placeholder="搜索"
       placeholder-class="search-ph"
       confirm-type="search"
       adjust-position="{{false}}"
