@@ -209,6 +209,8 @@ Page({
     swatches: COLOR_SWATCHES,
     // 外观主题：dark 深色 / light 浅色
     theme: 'dark',
+    // 程序坞是否显示应用名称（默认不显示，存 state.settings.dockShowName）
+    dockShowName: false,
     themePanel: false,
     // 内置功能操作入口（由 Feature actions 驱动，onLoad 时填充）
     featureActions: [],
@@ -274,6 +276,7 @@ Page({
       searchBottom: this._defaultSearchBottom,
       homeHeight: this._calcHomeHeight(false),
       theme: state.settings.theme,
+      dockShowName: !!state.settings.dockShowName,
       featureActions: features.getActions().map(function (a) {
         return { id: a.id, title: a.title };
       }),
@@ -1428,6 +1431,17 @@ Page({
     row.apply(this);
     features.callHook('onStateSave', this._state);
   },
+  // 程序坞应用名称显隐：与主题一样存 state.settings，经 storage 落盘并双写
+  toggleDockName() {
+    const value = !this.data.dockShowName;
+    const state = this._state || storage.loadState();
+    state.settings.dockShowName = value;
+    this._state = storage.saveState(state);
+    // Dock 高度随名称显隐变化，渲染完成后重测 rect，否则拖放命中仍用旧坐标
+    const that = this;
+    this.setData({ dockShowName: value }, function () { that.measureRects(); });
+    features.callHook('onStateSave', this._state);
+  },
 
   // Feature actions 统一入口：主题面板内的配置按钮从这里分发，页面无功能-specific 分支
   onFeatureAction(e) {
@@ -1462,6 +1476,7 @@ Page({
       dockIds: dockIds,
       dockApps: dockItems,
       theme: state.settings.theme,
+      dockShowName: !!state.settings.dockShowName,
       dragging: false,
       dragIndex: -1,
       dragItem: null,

@@ -2709,4 +2709,45 @@ test('阶段5：归一化结果与签名不变（出厂配置字节级等价）'
   assert.strictEqual(r.config.icons[0].children[0].children[0].placement.parentId, 'f2');
 });
 
+// ---------- 新增功能：程序坞应用名称显隐 ----------
+test('Dock 名称开关：默认不显示，旧数据与缺省都规范化为 false', function () {
+  global.wx = createWxMock();
+  const saved = storage.saveState({
+    pages: [], dock: [], recent: [], settings: { theme: 'dark' }, features: {}
+  });
+  assert.strictEqual(saved.settings.dockShowName, false, 'saveState 应补默认 false');
+  const loaded = storage.loadState();
+  assert.strictEqual(loaded.settings.dockShowName, false, 'loadState 缺省应为 false');
+});
+
+test('Dock 名称开关：开启状态 saveState → loadState 往返保留', function () {
+  global.wx = createWxMock();
+  storage.saveState({
+    pages: [], dock: [], recent: [], settings: { theme: 'dark', dockShowName: true }, features: {}
+  });
+  const loaded = storage.loadState();
+  assert.strictEqual(loaded.settings.dockShowName, true, '开启状态应往返保留');
+});
+
+test('Dock 名称开关：备份/恢复后保持已开启', function () {
+  global.wx = createWxMock();
+  const saved = storage.saveState({
+    pages: [], dock: [], recent: [], settings: { theme: 'dark', dockShowName: true }, features: {}
+  });
+  const r = storage.importState(storage.exportState(saved), null);
+  assert.strictEqual(r.ok, true, r.error || '恢复应成功');
+  assert.strictEqual(r.state.settings.dockShowName, true, '恢复后应保持开启');
+});
+
+test('Dock 名称开关：WXML 条件渲染与 WXSS 高度自适应就位', function () {
+  const fs = require('fs');
+  const path = require('path');
+  const root = path.join(__dirname, '..');
+  const wxml = fs.readFileSync(path.join(root, 'src/pages/index/index.wxml'), 'utf8');
+  const wxss = fs.readFileSync(path.join(root, 'src/pages/index/index.wxss'), 'utf8');
+  assert.strictEqual((wxml.match(/wx:if="{{dockShowName}}" class="dock-name"/g) || []).length, 2, 'Dock 两处名称都应条件渲染');
+  assert.ok(wxml.indexOf('catchtap="toggleDockName"') > -1, '设置面板应有开关入口');
+  assert.ok(/\.dock\s*\{[^}]*height:\s*auto/.test(wxss), 'Dock 高度应自适应');
+});
+
 console.log('\n汇总: PASS=' + passed + '  SKIP=' + skipped + '  FAIL=' + failed);

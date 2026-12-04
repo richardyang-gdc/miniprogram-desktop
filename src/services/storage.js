@@ -55,7 +55,7 @@ function defaultState() {
   return {
     version: STATE_VERSION,
     pages: [pageModel.create([], { name: pageModel.defaultName(0) })],
-    dock: [], recent: [], settings: { theme: 'dark' }, features: {}
+    dock: [], recent: [], settings: { theme: 'dark', dockShowName: false }, features: {}
   };
 }
 
@@ -125,6 +125,8 @@ function loadState() {
         // 权威数据仍做防御性规整（设置唯一、Dock ≤4、系统图标按配置显隐），主题以权威 key 为准
         state = migrator.migrate(raw, policy);
         state.settings.theme = state.settings.theme === 'light' ? 'light' : 'dark';
+        // Dock 应用名称显隐：缺省/旧数据一律不显示，保持出厂默认一致
+        state.settings.dockShowName = state.settings.dockShowName === true;
       }
     } catch (e) {
       state = null; // 损坏则回退旧 key
@@ -140,6 +142,7 @@ function loadState() {
       state = defaultState();
     }
     state.settings.theme = legacy.settings.theme;
+    state.settings.dockShowName = false;
   }
 
   // 数据层占位图标一次性清理（R2.5）：只对已有数据的设备跑一次。
@@ -187,7 +190,10 @@ function saveState(state, options) {
     pages: pages,
     dock: dock,
     recent: recent,
-    settings: Object.assign({}, s.settings || {}, { theme: theme }),
+    settings: Object.assign({}, s.settings || {}, {
+      theme: theme,
+      dockShowName: !!(s.settings && s.settings.dockShowName)
+    }),
     features: s.features || {}
   };
 

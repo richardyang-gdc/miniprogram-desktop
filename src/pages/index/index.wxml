@@ -297,7 +297,7 @@
           </view>
         </view>
       </view>
-      <text class="dock-name">{{item.name}}</text>
+      <text wx:if="{{dockShowName}}" class="dock-name">{{item.name}}</text>
     </view>
     <!-- 其它类型：原有完整手势分支，逐字保持不变 -->
     <view
@@ -334,7 +334,7 @@
           </view>
         </view>
       </view>
-      <text class="dock-name">{{item.name}}</text>
+      <text wx:if="{{dockShowName}}" class="dock-name">{{item.name}}</text>
     </view>
     </block>
   </view>
@@ -607,6 +607,17 @@
           >
             <text class="setting-chip-name">{{item.label}}</text>
             <text wx:if="{{theme === item.value}}" class="setting-chip-check">✓</text>
+          </view>
+        </view>
+      </view>
+      <view class="setting-row">
+        <text class="setting-row-label">程序坞：</text>
+        <view class="setting-options">
+          <view class="setting-toggle" hover-class="setting-chip-hover" catchtap="toggleDockName">
+            <view class="setting-checkbox {{dockShowName ? 'setting-checkbox-on' : ''}}">
+              <text wx:if="{{dockShowName}}" class="setting-check-mark">✓</text>
+            </view>
+            <text class="setting-chip-name">显示应用名称</text>
           </view>
         </view>
       </view>
