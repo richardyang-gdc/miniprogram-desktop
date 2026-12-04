@@ -2417,4 +2417,77 @@ test('短闸门：到期自动解锁，且 owner 比对防止误解除后续长�
   }
 });
 
+// ---------- 阶段 3：入口合并 + 容器精确化 ----------
+test('阶段3：_activateItem 合并两入口差异，container 按来源精确化，长按标记透传', function () {
+  const oldPage = global.Page;
+  const oldGetApp = global.getApp;
+  let cfg = null;
+  global.Page = function (c) { cfg = c; };
+  global.getApp = function () { return { globalData: {} }; };
+  const ip = require.resolve('../src/pages/index/index.js');
+  delete require.cache[ip];
+  try {
+    require(ip);
+  } finally {
+    global.Page = oldPage;
+    global.getApp = oldGetApp;
+  }
+  assert.ok(cfg && typeof cfg._activateItem === 'function', '应有统一激活入口');
+  assert.ok(typeof cfg._handleItemTap === 'function' && typeof cfg._handleFolderItemTap === 'function',
+    '两入口应保留为薄封装');
+
+  const app = { id: 'a', kind: 'miniapp', name: 'A', link: '#小程序://x' };
+  function mkPage(extra) {
+    return Object.assign({}, cfg, {
+      data: Object.assign({}, cfg.data, {
+        dragging: false, editing: false, folderEditing: false,
+        searchOpen: false, dockApps: [], pages: []
+      }, extra || {}),
+      setData: function (o, cb) { Object.assign(this.data, o); if (cb) cb(); }
+    });
+  }
+
+  let captured = null;
+  const oldActivate = iconAction.activate;
+  iconAction.activate = function (page, item, ctx) { captured = ctx; return { action: 'x' }; };
+  try {
+    // 桌面 onItemTap → desktop
+    const desk = mkPage({ pages: [{ id: 'p', name: 'D', items: [app] }] });
+    desk.onItemTap({ currentTarget: { dataset: { id: 'a' } } });
+    assert.strictEqual(captured.container, 'desktop', '桌面点击应传 desktop');
+    assert.strictEqual(captured.editing, false);
+
+    // 搜索 onItemTap（searchOpen）→ search
+    gesture.resetGestureGuard(desk);
+    desk.data.searchOpen = true;
+    desk.onItemTap({ currentTarget: { dataset: { id: 'a' } } });
+    assert.strictEqual(captured.container, 'search', '搜索点击应传 search');
+
+    // Dock onDockTap → dock
+    const dock = mkPage({ dockApps: [app] });
+    dock.onDockTap({ currentTarget: { dataset: { id: 'a' } } });
+    assert.strictEqual(captured.container, 'dock', 'Dock 点击应传 dock');
+
+    // 文件夹薄封装 → folder + folderEditing
+    const folder = mkPage({ folder: { id: 'f', children: [app] }, folderEditing: true });
+    folder._handleFolderItemTap('a');
+    assert.strictEqual(captured.container, 'folder', '文件夹内点击应传 folder');
+    assert.strictEqual(captured.editing, true, '文件夹内 editing 应取 folderEditing');
+
+    // 长按标记的守卫在入口层生效，不进管线
+    const lp = mkPage({ pages: [{ id: 'p', name: 'D', items: [app] }] });
+    lp._itemDidLongPress = true;
+    captured = null;
+    lp._handleItemTap('a');
+    assert.strictEqual(captured, null, '长按松手补发的 tap 应被入口吞掉');
+
+    // longPressed 作为 ctx 显式透传（守卫通过后）
+    const lp2 = mkPage({ pages: [{ id: 'p', name: 'D', items: [app] }] });
+    lp2._activateItem('a', 'desktop', false);
+    assert.strictEqual(captured.longPressed, false, 'longPressed 应透传给管线');
+  } finally {
+    iconAction.activate = oldActivate;
+  }
+});
+
 console.log('\n汇总: PASS=' + passed + '  SKIP=' + skipped + '  FAIL=' + failed);

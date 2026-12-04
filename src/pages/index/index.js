@@ -1054,35 +1054,49 @@ Page({
     // 旧写法 Date.now()-_itemSwipedAt<300 会把滑动后紧接着的真实点击吞掉。
     if (gesture.isGestureSwiped(this)) return;
     const id = e.currentTarget.dataset.id;
-    this._handleItemTap(id);
+    // 桌面与搜索共用本入口；按 searchOpen 精确化 container（三者当前同分支，行为零变化）。
+    this._handleItemTap(id, this.data.searchOpen ? 'search' : 'desktop');
   },
 
-  // 统一点击入口（唯一入口是 catchtap，touchend 不补发）：
-  // 编辑态打开设置面板，非编辑态打开文件夹 / 跳转小程序。
+  // 图标激活的统一入口（阶段 3 入口合并）：桌面 / Dock / 搜索 / 文件夹内共用。
+  // 原 _handleItemTap 与 _handleFolderItemTap 的差异收敛为三个入参：
+  //   container==='folder' → 从 folder.children 找图标、editing 取 folderEditing
+  //   其余容器            → 从 pages / dockApps 找图标、editing 取 editing
+  //   longPressed         → 由调用方传入（原 _itemDidLongPress / _folderItemDidLongPress），
+  //                          守卫与 ctx.longPressed 用同一个值，不再在入口内读两个标记。
   // _tapHandledInTouch 防同一次触摸被处理两次，按触摸周期清零，不用时间戳跨周期去重。
-  // 长按进编辑态后松手，微信仍会补发 tap：此时 _itemDidLongPress 为 true，
-  // 必须吞掉这次 tap，否则刚进编辑态就弹出设置面板。下次轻触会在 touchstart 清零标记，正常打开。
-  _handleItemTap(id) {
+  _activateItem(id, container, longPressed) {
     if (!id || this.data.dragging) return;
-    if (this._itemDidLongPress) return;
+    // 长按进编辑态后松手，微信仍会补发 tap：longPressed 为真时必须吞掉，
+    // 否则刚进编辑态就弹出设置面板。下次轻触会在 touchstart 清零标记，正常打开。
+    if (longPressed) return;
     if (this._tapHandledInTouch) return;
 
-    const found = findInPages(this.data.pages, id);
-    const item = found
-      ? pageModel.itemsOf(this.data.pages[found.page])[found.index]
-      : (this.data.dockApps || []).find(function (it) { return it.id === id; });
+    let item;
+    if (container === 'folder') {
+      item = this.data.folder && this.data.folder.children[this._folderChildIndex(id)];
+    } else {
+      const found = findInPages(this.data.pages, id);
+      item = found
+        ? pageModel.itemsOf(this.data.pages[found.page])[found.index]
+        : (this.data.dockApps || []).find(function (it) { return it.id === id; });
+    }
     if (!item) return;
     // 找到真实图标后再标记已处理，避免 id 暂时找不到时把真实 tap 也一起吞掉。
     this._tapHandledInTouch = true;
-    // 分派收口到 icon-action 管线；本阶段管线按 container 原样复刻下述顺序，行为零变化。
-    // container 阶段 1 固定 desktop（桌面/Dock/搜索共用本入口，管线仅用其区分 folder 容器）；
-    // 阶段 3 入口合并时再精确化。longPressed 已由上面守卫拦截，传入仅作显式化。
     return iconAction.activate(this, item, {
-      editing: this.data.editing,
-      container: 'desktop',
-      longPressed: !!this._itemDidLongPress,
+      editing: container === 'folder' ? this.data.folderEditing : this.data.editing,
+      container: container,
+      longPressed: !!longPressed,
       source: 'tap'
     });
+  },
+
+  // 薄封装：桌面入口、tap 兜底、测试沿用旧方法名。
+  // container 缺省 'desktop'；Dock / 搜索入口显式传入真实来源（阶段 3 容器精确化），
+  // 三种值当前在 handler 内走同一分支，行为零变化，仅为将来按容器扩展留接口。
+  _handleItemTap(id, container) {
+    return this._activateItem(id, container || 'desktop', this._itemDidLongPress);
   },
 
   // 按 kind 的 fields 元数据生成扩展字段（当前内置类型均为空，面板外观不变）
@@ -1396,7 +1410,7 @@ Page({
   onDockTap(e) {
     if (gesture.isGestureSwiped(this)) return;
     const id = e.currentTarget.dataset.id;
-    if (id) this._handleItemTap(id);
+    if (id) this._handleItemTap(id, 'dock');
   },
 
   // ---------- 主题设置（薄封装，逻辑在 features/theme.js） ----------
@@ -1654,25 +1668,10 @@ Page({
     this._handleFolderItemTap(e.currentTarget.dataset.id);
   },
 
-  // 文件夹内图标的统一点击入口：编辑态打开设置面板，非编辑态跳转小程序。
-  // 与桌面 _handleItemTap 共用“本次触摸已处理”标记；唯一入口是 catchtap。
+  // 薄封装：文件夹内入口、tap 兜底、测试沿用旧方法名。
+  // 统一逻辑已合并到 _activateItem；container='folder' 决定查找来源与 editing 字段。
   _handleFolderItemTap(id) {
-    if (!id || this.data.dragging) return;
-    // 与桌面一致：吞掉长按松手后微信补发的 tap，避免刚进编辑态就弹设置面板
-    if (this._folderItemDidLongPress) return;
-    if (this._tapHandledInTouch) return;
-    const index = this._folderChildIndex(id);
-    const item = this.data.folder && this.data.folder.children[index];
-    if (!item) return;
-    this._tapHandledInTouch = true;
-    // 分派收口到 icon-action 管线；container='folder' 时管线原样复刻本入口顺序
-    // （system → folderEditing → launch，无 folder 嵌套分支），行为零变化。
-    return iconAction.activate(this, item, {
-      editing: this.data.folderEditing,
-      container: 'folder',
-      longPressed: !!this._folderItemDidLongPress,
-      source: 'tap'
-    });
+    return this._activateItem(id, 'folder', this._folderItemDidLongPress);
   },
 
   // tap 未送达时的延后兜底，与桌面一致（drag.js 延后调用，本轮 tap 未处理才调）。
