@@ -57,7 +57,7 @@ function activate(page, item, ctx) {
   }
 
   // 编辑态：声明式路由，不写 kind 名。必须真的打开设置面板。
-  // system / folder / timer 声明 editBehavior==='activate'，编辑态仍走各自 activate（保持现状）。
+  // system / folder 声明 editBehavior==='activate'，编辑态仍走各自 activate（保持现状）。
   if (editSettings) {
     if (page && typeof page.openSetting === 'function') {
       page.openSetting(JSON.parse(JSON.stringify(item)));

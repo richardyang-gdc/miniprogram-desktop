@@ -38,19 +38,19 @@ const FEATURES = {
     }
   },
 
-  timer: {
-    id: 'timer',
+  minimalist_timer: {
+    id: 'minimalist_timer',
     name: '极简定时',
     icon: '/assets/icons/clock.jpg',
     glyph: '钟',
     from: '#C2C6C9',
     to: '#949A9F',
-    // 旧版 timer 由「新增」创建、形态各异；升级时一律清掉重建为内置图标
+    // 极简定时是内置系统功能，形态固定；清掉所有旧副本后按 home 重建
     restore: 'rebuild',
     home: 'desktop',
     launch: function (page, item) {
       wx.navigateTo({
-        url: '/pages/timer/index',
+        url: '/pages/minimalist_timer/index',
         fail: function (err) {
           const msg = err && err.errMsg ? err.errMsg : '';
           if (/cancel/i.test(msg)) return;
@@ -165,7 +165,7 @@ function dedupeKeep(pagesArr, dock, id) {
 /**
  * 归一化系统功能图标：全局唯一、不消失、字段统一。
  * - keep：保留用户已放置的位置（Dock / 桌面 / 文件夹），仅补位与字段还原
- * - rebuild：清掉所有旧图标（含旧版从新增创建的 timer），按 home 重建一份
+ * - rebuild：清掉所有旧图标，按 home 重建一份
  *
  * 输入原地修改，返回 { pages, dock }。
  */
@@ -213,7 +213,7 @@ function normalizeSystemFeatures(pages, dockItems, policy) {
     // ── 以下为无 policy 的原始行为（rebuild / keep / 缺失补位），逐字保留 ──
     let item = null;
     if (def.restore === 'rebuild') {
-      // 清掉全部旧副本（含旧版从「新增」创建的 timer），按 home 重建
+      // 清掉全部旧副本，按 home 重建
       removeAll(pagesArr, dock, def.id);
       item = makeItem(def);
       applyFields(item, def);

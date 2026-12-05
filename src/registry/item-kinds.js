@@ -284,42 +284,6 @@ const HANDLERS = {
     }
   },
 
-  // 定时器：已升级为系统功能图标，由 registry/system-features.js 管理。
-  // 此处保留 kind 声明仅为兼容旧数据中残留的 timer 图标（归一化时会被清掉重建）；
-  // 不再 creatable、不再 launch（行为统一走系统功能注册表）。
-  timer: {
-    id: 'timer',
-    label: '极简定时',
-    canDelete: false,
-    capabilities: {
-      external: null,
-      needsTapState: false,
-      trackRecent: false,
-      editBehavior: 'activate',
-      // 同 system：内置功能参与连点闸门，短闸门自动解锁。
-      gateMs: 600
-    },
-    defaults: function () {
-      return {
-        type: 'app', name: '极简定时', icon: '/assets/icons/clock.jpg',
-        glyph: '钟', from: '#C2C6C9', to: '#949A9F', system: true
-      };
-    },
-    validate: function () { return { ok: true }; },
-    fields: [],
-    // 遗留兼容类型，不参与出厂配置（保持 ALLOWED_KINDS 拒绝结果不变）
-    manifestRule: { allow: false },
-    activate: function (item, ctx) {
-      // 遗留兼容：老数据残留的 timer 委派系统功能注册表，避免走空 handler。
-      const feature = systemFeatures.get(item.id);
-      if (feature && typeof feature.launch === 'function') {
-        feature.launch(ctx.page, item);
-        return { action: 'system' };
-      }
-      return { action: 'ignored' };
-    }
-  },
-
   // 显式声明但未注册的 kind 兜底：阶段 2 就注册（管线第 2 行以它为兜底）。
   // 空壳 capabilities 全 false；点按友好提示，不白屏。阶段 4 只改 detectKind 的返回值。
   unknown: {

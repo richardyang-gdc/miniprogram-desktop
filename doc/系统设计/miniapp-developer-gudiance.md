@@ -66,12 +66,12 @@ config/desktop.init.js     出厂基线数据（维护者唯一编辑的发布�
 | `services/names.js` | 图标 / 桌面名称全局唯一校验 |
 | `model/app-item.js` | 图标对象抽象：权威 `{id,name,kind,icon,style,data}` + 扁平镜像字段，WXML 只读镜像 |
 | `model/page.js` | v4 页对象 `{id,name,key,items}`；`key` = 桌面ID（可选，老页无 key 按序号兼容） |
-| `registry/item-kinds.js` | 图标类型注册表：`miniapp` / `system` / `folder` / `article` / `widget` / `timer`（兼容旧数据） |
-| `registry/system-features.js` | 系统功能注册表：`settings` / `timer`，管显示信息 + 点击行为 `launch` + 显隐归一化 |
+| `registry/item-kinds.js` | 图标类型注册表：`miniapp` / `system` / `folder` / `article` / `widget` / `unknown`（timer 遗留兼容已删，定时器按 system 系统功能实现） |
+| `registry/system-features.js` | 系统功能注册表：`settings` / `minimalist_timer`，管显示信息 + 点击行为 `launch` + 显隐归一化 |
 | `registry/features.js` | 内置 Feature 注册表：收集 `actions` / `settingsRows` / `hooks` 给页面遍历 |
 | `features/theme.js` `backup.js` `desktop-init.js` | 主题（含 hidden action）、本地快照备份、出厂基线数据槽 |
 | `pages/index/` | 主页面（`index.wxml:609` 用 `wx:for` 渲染设置面板按钮） |
-| `pages/timer/` | 极简定时独立页面 |
+| `pages/minimalist_timer/` | 极简定时独立页面 |
 | `tests/state.test.js` `geometry.test.js` | 数据层 / 几何回归（Node 直接跑，无需框架） |
 
 ### 1.3 冷启动数据流（理解初始化的关键）
@@ -128,8 +128,8 @@ storage.loadState()
 ### 2.2 系统图标显隐（发布 / 隐藏已开发功能）
 
 ```js
-{ id: 'timer', kind: 'system', name: '极简定时', desktop: 1 },     // 发布（默认桌面1）
-// { id: 'timer', kind: 'system', name: '极简定时', visible: false }, // 隐藏：老桌面已有那份一并删
+{ id: 'minimalist_timer', kind: 'system', name: '极简定时', desktop: 1 },     // 发布（默认桌面1）
+// { id: 'minimalist_timer', kind: 'system', name: '极简定时', visible: false }, // 隐藏：老桌面已有那份一并删
 ```
 
 - `id` 必须是 `system-features.js` 里**已注册**的功能，否则校验失败、整套出厂能力失效。

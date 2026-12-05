@@ -6,7 +6,7 @@
  * - 环境音：静音 / 滴答（机械表「滴—答」合成 WAV，逐秒交替）/ 木鱼（合成「笃」声）/ 自定义（选音频）。
  * - 沉浸模式：开始播放 3 秒后自动进入，只留中间圆环，轻触屏幕退出。
  * - 设置（番茄时长 / 短休息时长 / 倒计时时长）统一在右上角设置弹窗里，改动即存本地。
- * - 不保持会话状态：返回桌面即 onUnload，清理定时器与音频；但设置长期保留（timer_settings_v1）。
+ * - 不保持会话状态：返回桌面即 onUnload，清理定时器与音频；但设置长期保留（minimalist_timer_settings_v1）。
  * - 主题跟随桌面：storage.loadState().settings.theme。
  */
 
@@ -36,7 +36,7 @@ COUNTDOWN_OPTIONS.push('自定义');
 const COUNTDOWN_CUSTOM_INDEX = COUNTDOWN_OPTIONS.length - 1;
 
 // 设置持久化：key 独立于桌面状态，避免污染 home_state_v3 的结构与迁移逻辑
-const TIMER_SETTINGS_KEY = 'timer_settings_v1';
+const MINIMALIST_TIMER_SETTINGS_KEY = 'minimalist_timer_settings_v1';
 // 各时长允许的分钟范围（自定义倒计时放宽到 10 小时）
 const RANGE = { pomodoro: [1, 60], rest: [1, 60], countdown: [1, 600] };
 
@@ -47,9 +47,9 @@ function countdownIndexOf(min) {
 }
 
 // 读取本地设置；没有或结构不对都返回 null，由调用方用默认值
-function readTimerSettings() {
+function readMinimalistTimerSettings() {
   let raw = null;
-  try { raw = wx.getStorageSync(TIMER_SETTINGS_KEY); } catch (e) { return null; }
+  try { raw = wx.getStorageSync(MINIMALIST_TIMER_SETTINGS_KEY); } catch (e) { return null; }
   return raw && typeof raw === 'object' ? raw : null;
 }
 
@@ -374,7 +374,7 @@ Page({
     const bottomGap = Math.max(0, windowHeight - (ringBottom + gap + ctrlPx)); // 按钮栏 → 屏幕底
 
     // 读上次保存的设置（时长 / 环境音 / 自定义音频），非法值回退默认
-    const saved = readTimerSettings();
+    const saved = readMinimalistTimerSettings();
     const pomodoroMin = saved ? clampMin(saved.pomodoroMin, RANGE.pomodoro, 25) : 25;
     const restMin = saved ? clampMin(saved.restMin, RANGE.rest, 5) : 5;
     const countdownMin = saved ? clampMin(saved.countdownMin, RANGE.countdown, 5) : 5;
@@ -542,10 +542,10 @@ Page({
     try {
       const fs = wx.getFileSystemManager();
       const dir = wx.env.USER_DATA_PATH;
-      this._tickPath = dir + '/timer-tick.wav';
-      this._tockPath = dir + '/timer-tock.wav';
-      this._woodPath = dir + '/timer-wood.wav';
-      this._dingPath = dir + '/timer-ding.wav';
+      this._tickPath = dir + '/minimalist-timer-tick.wav';
+      this._tockPath = dir + '/minimalist-timer-tock.wav';
+      this._woodPath = dir + '/minimalist-timer-wood.wav';
+      this._dingPath = dir + '/minimalist-timer-ding.wav';
       // 「滴」与「答」：机械表擒纵两侧落锁的两种声音，逐秒交替
       fs.writeFileSync(this._tickPath, makeStrike(TICK_MODES, {
         durationMs: 50, volume: 0.30, excitationMs: 3.5,
@@ -959,7 +959,7 @@ Page({
   _saveSettings: function () {
     const d = this.data;
     try {
-      wx.setStorageSync(TIMER_SETTINGS_KEY, {
+      wx.setStorageSync(MINIMALIST_TIMER_SETTINGS_KEY, {
         pomodoroMin: d.pomodoroMin,
         restMin: d.restMin,
         countdownMin: d.countdownMin,
@@ -1015,7 +1015,7 @@ Page({
   _persistAudio: function (tempPath) {
     try {
       const ext = (/\.[A-Za-z0-9]{1,5}$/.exec(tempPath) || ['.mp3'])[0];
-      const dest = wx.env.USER_DATA_PATH + '/timer-ambient' + ext;
+      const dest = wx.env.USER_DATA_PATH + '/minimalist-timer-ambient' + ext;
       wx.getFileSystemManager().copyFileSync(tempPath, dest);
       return dest;
     } catch (e) {

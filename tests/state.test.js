@@ -98,7 +98,7 @@ test('saveState → loadState 往返无损（pages/dock/recent/settings/features
   const saved = storage.saveState(state);
   assert.strictEqual(saved.version, 4);
   const loaded = storage.loadState();
-  // 系统功能由注册表保证必然存在（timer 会补到桌面第一页），比对其余数据往返无损
+  // 系统功能由注册表保证必然存在（minimalist_timer 会补到桌面第一页），比对其余数据往返无损
   // 只比对页内内容（旧输入没有页级字段），页对象外壳由迁移补齐
   const stripSystem = function (list) {
     return JSON.parse(JSON.stringify(list)).map(function (page) {
@@ -369,7 +369,7 @@ test('阶段二：名称唯一覆盖桌面/文件夹递归/Dock，excludeId 排�
 });
 
 test('阶段二：类型注册表覆盖 7 kind，未知 kind 显式注册空壳（阶段 2 迁移）', function () {
-  ['miniapp', 'system', 'folder', 'article', 'widget', 'timer', 'unknown'].forEach(function (k) {
+  ['miniapp', 'system', 'folder', 'article', 'widget', 'unknown'].forEach(function (k) {
     assert.strictEqual(kinds.has(k), true, '未注册 kind: ' + k);
     assert.ok(kinds.get(k).label);
     assert.ok(kinds.get(k).capabilities, k + ' 应声明 capabilities');
@@ -382,35 +382,21 @@ test('阶段二：类型注册表覆盖 7 kind，未知 kind 显式注册空壳�
   assert.strictEqual(unknown.validate({ name: 'x' }).ok, false, 'unknown 不可写入配置');
 });
 
-test('系统功能架构：注册表统一 launch 接口，timer 不进新增、不可删除、清掉重建到桌面第一页', function () {
+test('系统功能架构：注册表统一 launch 接口，minimalist_timer 不进新增、不可删除、清掉重建到桌面第一页', function () {
   // 两条系统功能均已声明，行为接口统一为 launch(page,item)
-  assert.deepStrictEqual(systemFeatures.ids(), ['settings', 'timer']);
+  assert.deepStrictEqual(systemFeatures.ids(), ['settings', 'minimalist_timer']);
   systemFeatures.all().forEach(function (f) {
     assert.strictEqual(typeof f.launch, 'function', f.id + ' 必须提供 launch 抽象接口');
-    assert.strictEqual(f.restore, f.id === 'timer' ? 'rebuild' : 'keep');
+    assert.strictEqual(f.restore, f.id === 'minimalist_timer' ? 'rebuild' : 'keep');
   });
-  assert.strictEqual(systemFeatures.get('timer').name, '极简定时', 'timer 名称应为极简定时');
-  assert.strictEqual(systemFeatures.get('timer').icon, '/assets/icons/clock.jpg');
-  assert.strictEqual(systemFeatures.isSystem('timer'), true);
+  assert.strictEqual(systemFeatures.get('minimalist_timer').name, '极简定时', 'minimalist_timer 名称应为极简定时');
+  assert.strictEqual(systemFeatures.get('minimalist_timer').icon, '/assets/icons/clock.jpg');
+  assert.strictEqual(systemFeatures.isSystem('minimalist_timer'), true);
   assert.strictEqual(systemFeatures.isSystem('unknown'), false);
-  // item-kinds 的 timer 仅作旧数据兼容：不再 creatable、不再 launch，但需 activate 委派注册表
-  const handler = kinds.get('timer');
-  assert.strictEqual(handler.creatable, undefined, 'timer 不得出现在新增面板');
-  assert.strictEqual(handler.launch, undefined, 'timer 不应保留 launch 字段');
-  assert.strictEqual(typeof handler.activate, 'function', 'timer 应有 activate 委派系统功能注册表');
-  assert.strictEqual(handler.canDelete, false, 'timer 不可删除');
-  // 委派断言：activate 应触发 timer 的 systemFeatures.launch（跳定时器页）
-  const oldNav2 = global.wx.navigateTo;
-  let timerNavigated = null;
-  global.wx.navigateTo = function (o) { timerNavigated = o; };
-  try {
-    const r = handler.activate({ id: 'timer' }, { page: null });
-    assert.strictEqual(r.action, 'system', 'timer activate 应委派系统功能');
-    assert.ok(timerNavigated && timerNavigated.url === '/pages/timer/index', '应跳定时器页');
-  } finally {
-    global.wx.navigateTo = oldNav2;
-  }
-  // 注册表 launch：settings 调 page.openThemePanel；timer 走 wx.navigateTo
+  // 定时器已按新架构重构为系统功能：item-kinds 不再注册 timer kind（遗留兼容已清除）
+  assert.strictEqual(kinds.has('timer'), false, 'timer kind 已删除，不再保留遗留兼容');
+  assert.strictEqual(kinds.has('minimalist_timer'), false, '系统功能无需单独注册 kind');
+  // 注册表 launch：settings 调 page.openThemePanel；minimalist_timer 走 wx.navigateTo
   let called = 0;
   systemFeatures.get('settings').launch({ openThemePanel: function () { called++; } }, null);
   assert.strictEqual(called, 1, 'settings launch 应调页面主题面板');
@@ -418,33 +404,33 @@ test('系统功能架构：注册表统一 launch 接口，timer 不进新增、
   const oldNavigate = global.wx.navigateTo;
   global.wx.navigateTo = function (o) { navigated = o; };
   try {
-    systemFeatures.get('timer').launch(null, null);
-    assert.ok(navigated && navigated.url === '/pages/timer/index', '应跳定时器页面');
+    systemFeatures.get('minimalist_timer').launch(null, null);
+    assert.ok(navigated && navigated.url === '/pages/minimalist_timer/index', '应跳定时器页面');
   } finally {
     global.wx.navigateTo = oldNavigate;
   }
-  // 归一化：旧的 timer 图标（散在桌面第二页/文件夹/Dock）全部清掉，重建到桌面第一页
-  const pages = [[{ id: 'a', type: 'app' }], [{ id: 'timer', type: 'app', name: '旧定时器' }], [
-    { id: 'f', type: 'folder', children: [{ id: 'timer', type: 'app', name: '旧定时器2' }] }
+  // 归一化：旧的 minimalist_timer 图标（散在桌面第二页/文件夹/Dock）全部清掉，重建到桌面第一页
+  const pages = [[{ id: 'a', type: 'app' }], [{ id: 'minimalist_timer', type: 'app', name: '旧定时器' }], [
+    { id: 'f', type: 'folder', children: [{ id: 'minimalist_timer', type: 'app', name: '旧定时器2' }] }
   ]];
-  const dock = [{ id: 'timer', type: 'app', name: '旧定时器3' }];
+  const dock = [{ id: 'minimalist_timer', type: 'app', name: '旧定时器3' }];
   const out = systemFeatures.normalizeSystemFeatures(pages, dock);
   let timerCount = 0;
   let timerAt = null;
   out.pages.forEach(function (page, pi) {
     (page || []).forEach(function (it, ii) {
-      if (it && it.id === 'timer') { timerCount++; timerAt = { page: pi, index: ii }; }
-      if (it && it.type === 'folder') (it.children || []).forEach(function (c) { if (c && c.id === 'timer') timerCount++; });
+      if (it && it.id === 'minimalist_timer') { timerCount++; timerAt = { page: pi, index: ii }; }
+      if (it && it.type === 'folder') (it.children || []).forEach(function (c) { if (c && c.id === 'minimalist_timer') timerCount++; });
     });
   });
-  out.dock.forEach(function (it) { if (it && it.id === 'timer') timerCount++; });
-  assert.strictEqual(timerCount, 1, '全局只应剩一个 timer');
-  assert.strictEqual(timerAt.page, 0, 'timer 应重建在桌面第一页');
+  out.dock.forEach(function (it) { if (it && it.id === 'minimalist_timer') timerCount++; });
+  assert.strictEqual(timerCount, 1, '全局只应剩一个 minimalist_timer');
+  assert.strictEqual(timerAt.page, 0, 'minimalist_timer 应重建在桌面第一页');
   assert.strictEqual(out.pages[0][timerAt.index].name, '极简定时', '重建后应为标准名称');
   assert.strictEqual(out.pages[0][timerAt.index].kind, 'system');
   // app.json 注册页面
   const appJson = JSON.parse(require('fs').readFileSync('/Users/Richard/Projects/miniprogram-manager/src/app.json', 'utf8'));
-  assert.strictEqual(appJson.pages.indexOf('pages/timer/index') > -1, true, 'app.json 应注册 timer 页面');
+  assert.strictEqual(appJson.pages.indexOf('pages/minimalist_timer/index') > -1, true, 'app.json 应注册 minimalist_timer 页面');
 });
 
 test('系统功能架构：settings 的 keep 策略保留用户拖好的位置，不挪动', function () {
@@ -1012,7 +998,7 @@ test('R1 出厂配置能力：miniapp / system / article / folder 可写在同�
     desktops: [{ id: 1, name: '桌面1' }],
     icons: [
       { id: 'app1', kind: 'miniapp', name: '应用', desktop: 1, link: '#小程序://x/1' },
-      { id: 'timer', kind: 'system', name: '极简定时', desktop: 1 },
+      { id: 'minimalist_timer', kind: 'system', name: '极简定时', desktop: 1 },
       { id: 'art1', kind: 'article', name: '文章', desktop: 1, url: 'https://mp.weixin.qq.com/s/x' },
       { id: 'f1', kind: 'folder', name: '文件夹', desktop: 1, children: [
         { id: 'kid1', kind: 'miniapp', name: '子应用', link: '#小程序://x/kid' }
@@ -1086,7 +1072,7 @@ test('R1 出厂配置：非法配置逐项被拦截（零副作用前提）', fu
       }
     }],
     ['系统图标未指定归属', function (c) {
-      c.icons.push({ id: 'timer', kind: 'system', name: '极简定时' });
+      c.icons.push({ id: 'minimalist_timer', kind: 'system', name: '极简定时' });
     }],
     ['未知 kind', function (c) { c.icons[0].kind = 'widget'; }]
   ];
@@ -1134,24 +1120,24 @@ test('R1 systemPolicy：settings 强制可见，配置未列出的功能隐藏�
   assert.strictEqual(m.systemPolicy.settings.visible, true);
   assert.strictEqual(m.systemPolicy.settings.home, 'dock');
   // 系统功能是否发布由配置决定；发布了就跟随配置的归属与桌面，没发布就隐藏
-  const timerCfg = m.config.icons.filter(function (i) { return i.id === 'timer'; })[0];
+  const timerCfg = m.config.icons.filter(function (i) { return i.id === 'minimalist_timer'; })[0];
   if (timerCfg) {
-    assert.strictEqual(m.systemPolicy.timer.visible, true);
+    assert.strictEqual(m.systemPolicy.minimalist_timer.visible, true);
     if (timerCfg.placement.type === 'desktop') {
       const timerIdx = m.config.desktops.map(function (d) { return d.id; })
         .indexOf(timerCfg.placement.desktopId);
-      assert.strictEqual(m.systemPolicy.timer.desktopIndex, timerIdx, '桌面索引应跟随配置');
+      assert.strictEqual(m.systemPolicy.minimalist_timer.desktopIndex, timerIdx, '桌面索引应跟随配置');
     } else {
-      assert.strictEqual(m.systemPolicy.timer.home, 'dock', 'Dock 归属应跟随配置');
+      assert.strictEqual(m.systemPolicy.minimalist_timer.home, 'dock', 'Dock 归属应跟随配置');
     }
   } else {
-    assert.strictEqual(m.systemPolicy.timer.visible, false, '配置未发布的系统功能应隐藏');
+    assert.strictEqual(m.systemPolicy.minimalist_timer.visible, false, '配置未发布的系统功能应隐藏');
   }
-  // 配置里删掉 timer → 该功能不发布；settings 仍硬保证可见
+  // 配置里删掉 minimalist_timer → 该功能不发布；settings 仍硬保证可见
   const c = JSON.parse(JSON.stringify(m.config));
-  c.icons = c.icons.filter(function (i) { return i.id !== 'timer'; });
+  c.icons = c.icons.filter(function (i) { return i.id !== 'minimalist_timer'; });
   const p = manifest.systemPolicyOf(c);
-  assert.strictEqual(p.timer.visible, false, '发布配置未列出的系统功能应隐藏');
+  assert.strictEqual(p.minimalist_timer.visible, false, '发布配置未列出的系统功能应隐藏');
   assert.strictEqual(p.settings.visible, true, 'settings 永不隐藏');
 });
 
@@ -1167,7 +1153,7 @@ test('R1 full：清缓存后按配置全量建桌面（key/name/归属/无 demo�
     assert.ok(itemsOf(s.pages[idx]).some(function (i) { return i.id === cfg.id; }),
       cfg.id + ' 应落在配置声明的桌面');
   });
-  // 上面按 placement 遍历已覆盖所有图标（含系统图标），不再单独写死 timer
+  // 上面按 placement 遍历已覆盖所有图标（含系统图标），不再单独写死 minimalist_timer
   assert.ok(s.dock.some(function (i) { return i.id === 'settings'; }), 'settings 应在 Dock');
   const all = [];
   function walk(list) {
@@ -1250,7 +1236,7 @@ test('R1 sync：老 v4 页无 key 按序号兼容、不重排、不改名称、�
   const old = v4State([
     pageModel.create([
       { id: 'qqmusic', type: 'app', name: '我的QQ音乐', link: '#小程序://手填/abc', demo: false },
-      { id: 'timer', type: 'app', name: '极简定时', system: true },
+      { id: 'minimalist_timer', type: 'app', name: '极简定时', system: true },
       { id: 'note', type: 'app', name: '便签', link: '#小程序://便签/x', demo: false }
     ], { name: '自定义桌面' })
   ], [
@@ -1271,10 +1257,10 @@ test('R1 sync：老 v4 页无 key 按序号兼容、不重排、不改名称、�
   }
   assert.strictEqual(s.pages[0].name, '自定义桌面', '名称不得被配置覆盖');
   const ids = itemsOf(s.pages[0]).map(function (i) { return i.id; });
-  if (m.systemPolicy.timer.visible) {
-    assert.strictEqual(ids[1], 'timer', 'timer 应留在用户放置的位置，不被 rebuild 到首位');
+  if (m.systemPolicy.minimalist_timer.visible) {
+    assert.strictEqual(ids[1], 'minimalist_timer', 'minimalist_timer 应留在用户放置的位置，不被 rebuild 到首位');
   } else {
-    assert.strictEqual(ids.indexOf('timer'), -1, '配置未发布的系统图标不应出现');
+    assert.strictEqual(ids.indexOf('minimalist_timer'), -1, '配置未发布的系统图标不应出现');
   }
   assert.ok(s.dock.some(function (i) { return i.id === 'settings'; }), 'settings 应留在 Dock 原位');
   const qq = itemsOf(s.pages[0]).filter(function (i) { return i.id === 'qqmusic'; })[0];
@@ -1336,7 +1322,7 @@ test('R1 位置保持：原来在 Dock 就 Dock、桌面就桌面，系统图标
     desktops: [{ id: 1, name: '桌面1' }],
     icons: [
       { id: 'settings', kind: 'system', name: '设置', dock: true },
-      { id: 'timer', kind: 'system', name: '极简定时', dock: true }
+      { id: 'minimalist_timer', kind: 'system', name: '极简定时', dock: true }
     ]
   });
   const pages = [[
@@ -1344,11 +1330,11 @@ test('R1 位置保持：原来在 Dock 就 Dock、桌面就桌面，系统图标
     { id: 'settings', type: 'app', system: true },
     { id: 'b', type: 'app' }
   ]];
-  const dock = [{ id: 'timer', type: 'app', system: true }];
+  const dock = [{ id: 'minimalist_timer', type: 'app', system: true }];
   const out = systemFeatures.normalizeSystemFeatures(pages, dock, policy);
   assert.strictEqual(out.pages[0].map(function (i) { return i.id; }).indexOf('settings'), 1,
     'settings 应留在桌面原位，不被挪回 Dock');
-  assert.ok(out.dock.some(function (i) { return i.id === 'timer'; }), 'timer 应留在 Dock 原位');
+  assert.ok(out.dock.some(function (i) { return i.id === 'minimalist_timer'; }), 'minimalist_timer 应留在 Dock 原位');
   assert.strictEqual(out.pages.length, 1, '不应新建桌面页');
 });
 
@@ -1356,24 +1342,24 @@ test('R1 系统图标显隐：visible:false 连老桌面已有那份一并删除
   const c = {
     desktops: [{ id: 1, name: '桌面1' }],
     icons: [
-      { id: 'timer', kind: 'system', name: '极简定时', visible: false },
+      { id: 'minimalist_timer', kind: 'system', name: '极简定时', visible: false },
       { id: 'settings', kind: 'system', name: '设置', dock: true }
     ]
   };
   const policy = policyOf(c);
-  assert.strictEqual(policy.timer.visible, false);
+  assert.strictEqual(policy.minimalist_timer.visible, false);
   const pages = [
     [{ id: 'a', type: 'app' }],
-    [{ id: 'timer', type: 'app', system: true }, { id: 'b', type: 'app' }]
+    [{ id: 'minimalist_timer', type: 'app', system: true }, { id: 'b', type: 'app' }]
   ];
   const dock = [
-    { id: 'timer', type: 'app', system: true },
+    { id: 'minimalist_timer', type: 'app', system: true },
     { id: 'settings', type: 'app', system: true }
   ];
   const out = systemFeatures.normalizeSystemFeatures(pages, dock, policy);
   let timerCount = 0;
-  out.pages.forEach(function (p) { (p || []).forEach(function (i) { if (i && i.id === 'timer') timerCount++; }); });
-  out.dock.forEach(function (i) { if (i && i.id === 'timer') timerCount++; });
+  out.pages.forEach(function (p) { (p || []).forEach(function (i) { if (i && i.id === 'minimalist_timer') timerCount++; }); });
+  out.dock.forEach(function (i) { if (i && i.id === 'minimalist_timer') timerCount++; });
   assert.strictEqual(timerCount, 0, '隐藏的系统图标应全部删除（含老桌面已有那份）');
   assert.ok(out.dock.some(function (i) { return i.id === 'settings'; }), 'settings 必须保留');
   assert.ok(out.pages[1].some(function (i) { return i.id === 'b'; }), '其他图标不受影响');
@@ -1384,7 +1370,7 @@ test('R1 系统图标缺失补位：只落到已有页，不新建桌面页', fu
     desktops: [{ id: 1, name: '桌面1' }],
     icons: [
       { id: 'settings', kind: 'system', name: '设置', dock: true },
-      { id: 'timer', kind: 'system', name: '极简定时', desktop: 1 }
+      { id: 'minimalist_timer', kind: 'system', name: '极简定时', desktop: 1 }
     ]
   });
   const pages = [[{ id: 'a', type: 'app' }]]; // 只有 1 页，但配置声明了 2 个桌面
@@ -1394,7 +1380,7 @@ test('R1 系统图标缺失补位：只落到已有页，不新建桌面页', fu
   out.pages.forEach(function (p) { p.forEach(function (i) { all.push(i.id); }); });
   out.dock.forEach(function (i) { all.push(i.id); });
   assert.ok(all.indexOf('settings') > -1);
-  assert.ok(all.indexOf('timer') > -1, '缺失的 timer 应补到已有页');
+  assert.ok(all.indexOf('minimalist_timer') > -1, '缺失的 minimalist_timer 应补到已有页');
 });
 
 test('R1 零副作用：不传 policy 时归一化与迁移链保持原有行为', function () {
@@ -1402,8 +1388,8 @@ test('R1 零副作用：不传 policy 时归一化与迁移链保持原有行为
   const all = [];
   out.pages.forEach(function (p) { p.forEach(function (i) { all.push(i.id); }); });
   out.dock.forEach(function (i) { all.push(i.id); });
-  assert.ok(all.indexOf('settings') > -1 && all.indexOf('timer') > -1,
-    '原行为（含 timer rebuild 补位）须逐字保留');
+  assert.ok(all.indexOf('settings') > -1 && all.indexOf('minimalist_timer') > -1,
+    '原行为（含 minimalist_timer rebuild 补位）须逐字保留');
   const migrated = migrator.migrate({
     version: 3, pages: [[{ id: 'z', type: 'app' }]], dock: [], recent: [],
     settings: {}, features: {}
@@ -1414,24 +1400,24 @@ test('R1 零副作用：不传 policy 时归一化与迁移链保持原有行为
 test('R1 回归：系统功能不再每次冷启动 rebuild 回第一页（发布后位置稳定）', function () {
   resetStore();
   const first = storage.loadState();
-  // 从配置发布的桌面或 Dock 找 timer，不写死页序号与归属
+  // 从配置发布的桌面或 Dock 找 minimalist_timer，不写死页序号与归属
   let timer = null;
   first.pages.forEach(function (p) {
-    const hit = itemsOf(p).filter(function (i) { return i.id === 'timer'; })[0];
+    const hit = itemsOf(p).filter(function (i) { return i.id === 'minimalist_timer'; })[0];
     if (hit) timer = hit;
   });
-  if (!timer) timer = first.dock.filter(function (i) { return i.id === 'timer'; })[0];
-  if (!timer) return; // 配置未发布 timer 时本用例不适用
-  // 把 timer 从原位置摘掉，插到第 1 页中间，模拟用户拖放
+  if (!timer) timer = first.dock.filter(function (i) { return i.id === 'minimalist_timer'; })[0];
+  if (!timer) return; // 配置未发布 minimalist_timer 时本用例不适用
+  // 把 minimalist_timer 从原位置摘掉，插到第 1 页中间，模拟用户拖放
   first.pages.forEach(function (p) {
-    p.items = itemsOf(p).filter(function (i) { return i.id !== 'timer'; });
+    p.items = itemsOf(p).filter(function (i) { return i.id !== 'minimalist_timer'; });
   });
-  first.dock = first.dock.filter(function (i) { return i.id !== 'timer'; });
+  first.dock = first.dock.filter(function (i) { return i.id !== 'minimalist_timer'; });
   first.pages[0].items.splice(1, 0, timer);
   storage.saveState(first);
   const second = storage.loadState();
-  assert.strictEqual(itemsOf(second.pages[0]).map(function (i) { return i.id; })[1], 'timer',
-    'timer 应停在用户拖放后的位置');
+  assert.strictEqual(itemsOf(second.pages[0]).map(function (i) { return i.id; })[1], 'minimalist_timer',
+    'minimalist_timer 应停在用户拖放后的位置');
 });
 
 test('R1 备份恢复：desktop-init 数据随导出导入往返，恢复后签名提升为当前值', function () {
@@ -1528,10 +1514,10 @@ test('R1 端到端：老设备缺系统图标时经 loadState 补齐，且不新
   s.pages.forEach(function (p) { itemsOf(p).forEach(function (i) { all.push(i.id); }); });
   s.dock.forEach(function (i) { all.push(i.id); });
   assert.ok(all.indexOf('settings') > -1, 'settings 必须补齐且不可隐藏');
-  if (m.systemPolicy.timer.visible) {
-    assert.ok(all.indexOf('timer') > -1, '配置发布的系统功能应补齐');
+  if (m.systemPolicy.minimalist_timer.visible) {
+    assert.ok(all.indexOf('minimalist_timer') > -1, '配置发布的系统功能应补齐');
   } else {
-    assert.strictEqual(all.indexOf('timer'), -1, '配置未发布的系统功能不应出现');
+    assert.strictEqual(all.indexOf('minimalist_timer'), -1, '配置未发布的系统功能不应出现');
   }
   const globalIds = allIds(s);
   const cfgNormalIds = [];
@@ -1703,7 +1689,7 @@ test('R2.5 清理保护：改名 / 真实短链 / 系统图标 / 非清单 id �
     { id: 'video', name: '腾讯视频', link: '#小程序://真链接/x', demo: false },
     { id: 'calendar', name: '日历', link: '#小程序://日历/x', demo: false },
     { id: 'settings', name: '设置', system: true },
-    { id: 'timer', name: '极简定时', system: true },
+    { id: 'minimalist_timer', name: '极简定时', system: true },
     { id: 'other', name: '计算器', demo: true },
     { id: 'f', type: 'folder', name: '便签', children: [] }
   ];
@@ -2122,7 +2108,7 @@ test('跳转闸门：管线唯一主人——发起前上锁，fail 解锁，本
 function matrixSig(c) {
   if (c === 'wx:miniapp') return 'miniapp';
   if (c === 'wx:article') return 'article';
-  if (c.indexOf('wx:navigate:') === 0) return 'system-timer';
+  if (c.indexOf('wx:navigate:') === 0) return 'system-minimalist_timer';
   if (c.indexOf('wx:modal:') === 0) return 'modal';
   if (c === 'page:openThemePanel') return 'system-settings';
   if (c === 'page:setFolder') return 'folder';
@@ -2185,7 +2171,7 @@ const MATRIX_ITEMS = {
   miniapp: { id: 'm', kind: 'miniapp', name: 'M', link: '#小程序://M/x' },
   article: { id: 'r', kind: 'article', name: 'R', url: 'https://mp.weixin.qq.com/s/x' },
   settings: { id: 'settings', kind: 'system', name: '设置', system: true },
-  timer: { id: 'timer', kind: 'system', name: '定时', system: true },
+  minimalist_timer: { id: 'minimalist_timer', kind: 'system', name: '定时', system: true },
   folder: { id: 'f', kind: 'folder', name: '文件夹', children: [] },
   widget: { id: 'w', kind: 'widget', name: '组件' },
   unknown: { id: 'u', kind: 'official', name: '未知', link: '#小程序://U/x' }
@@ -2195,14 +2181,14 @@ const MATRIX_CONTAINERS = ['desktop', 'search', 'dock', 'folder'];
 function matrixExpected(key, container, editing) {
   if (editing) {
     if (key === 'settings') return ['system-settings'];
-    if (key === 'timer') return ['system-timer'];
+    if (key === 'minimalist_timer') return ['system-minimalist_timer'];
     if (key === 'folder') return container === 'folder' ? ['settings'] : ['folder'];
     return ['settings']; // miniapp / article / widget / unknown
   }
   if (key === 'miniapp') return ['miniapp', 'recent'];
   if (key === 'article') return ['article', 'recent'];
   if (key === 'settings') return ['system-settings'];
-  if (key === 'timer') return ['system-timer'];
+  if (key === 'minimalist_timer') return ['system-minimalist_timer'];
   if (key === 'folder') return container === 'folder' ? [] : ['folder'];
   // 阶段 4：unknown 样本（kind='official' 显式未注册）判为 unknown → 友好提示，不外跳。
   // 编辑态分支上面已覆盖（unknown 的 editBehavior==='settings'，返回 settings）。
@@ -2332,7 +2318,7 @@ test('行为矩阵：文章打开失败 errMsg 含 cancel 时静默且解锁（�
 });
 
 // ---------- Dock 内置功能↔外跳混点修复（gateMs 短闸门）----------
-// 根因：内置功能 system/timer 声明 external:null，原先既不检查 busy 也不置闸门，
+// 根因：内置功能 system/minimalist_timer 声明 external:null，原先既不检查 busy 也不置闸门，
 // 导致「先内置后小程序」「先小程序后内置」两次点击都响应。修复后所有可激活图标
 // 共用同一闸门：外跳用长闸门、内置用短闸门（gateMs），先点谁都只响应第一个。
 
@@ -2345,7 +2331,7 @@ test('Dock 混点：先小程序后内置，内置被闸门丢弃（只响应第
     p.openThemePanel = function () { effects.push('settings'); };
     const mini = { id: 'm', kind: 'miniapp', name: '程', link: '#小程序://m/x' };
     const settings = { id: 'settings', kind: 'system', name: '设置', system: true };
-    const timer = { id: 'timer', kind: 'system', name: '定时', system: true };
+    const timer = { id: 'minimalist_timer', kind: 'system', name: '定时', system: true };
     const r1 = iconAction.activate(p, mini, { container: 'dock' });
     const r2 = iconAction.activate(p, settings, { container: 'dock' });
     const r3 = iconAction.activate(p, timer, { container: 'dock' });
@@ -2363,14 +2349,14 @@ test('Dock 混点：先内置后小程序，小程序被短闸门丢弃（只响
   const oldNav = global.wx.navigateToMiniProgram;
   const oldNavTimer = global.wx.navigateTo;
   global.wx.navigateToMiniProgram = function (o) { effects.push('miniapp'); if (o.success) o.success({}); };
-  global.wx.navigateTo = function (o) { effects.push('timer'); if (o.success) o.success({}); };
+  global.wx.navigateTo = function (o) { effects.push('minimalist_timer'); if (o.success) o.success({}); };
   try {
     // 先设置（短闸门）后小程序
     const p1 = makeGatePage();
     p1.openThemePanel = function () { effects.push('settings'); };
     const mini = { id: 'm', kind: 'miniapp', name: '程', link: '#小程序://m/x' };
     const settings = { id: 'settings', kind: 'system', name: '设置', system: true };
-    const timer = { id: 'timer', kind: 'system', name: '定时', system: true };
+    const timer = { id: 'minimalist_timer', kind: 'system', name: '定时', system: true };
     const a1 = iconAction.activate(p1, settings, { container: 'dock' });
     const a2 = iconAction.activate(p1, mini, { container: 'dock' });
     assert.strictEqual(a1.action, 'system', '设置先点应打开');
@@ -2385,7 +2371,7 @@ test('Dock 混点：先内置后小程序，小程序被短闸门丢弃（只响
     const b2 = iconAction.activate(p2, mini, { container: 'dock' });
     assert.strictEqual(b1.action, 'system', '定时先点应打开');
     assert.strictEqual(b2.action, 'busy', '定时后点小程序应被短闸门丢弃');
-    assert.deepStrictEqual(effects, ['timer'], '只进定时器，不外跳');
+    assert.deepStrictEqual(effects, ['minimalist_timer'], '只进定时器，不外跳');
   } finally {
     global.wx.navigateToMiniProgram = oldNav;
     global.wx.navigateTo = oldNavTimer;
@@ -2602,7 +2588,7 @@ test('阶段5：manifest 零 kind 硬编码，规则全部来自 item-kinds 的 
   ['miniapp', 'article', 'folder', 'system'].forEach(function (k) {
     assert.strictEqual(kinds.get(k).manifestRule.allow, true, k + ' 应允许写入出厂配置');
   });
-  ['widget', 'timer', 'unknown'].forEach(function (k) {
+  ['widget', 'unknown'].forEach(function (k) {
     assert.strictEqual(kinds.get(k).manifestRule.allow, false, k + ' 不应写入出厂配置');
   });
   assert.strictEqual(kinds.get('folder').manifestRule.inFolder, true, '文件夹允许嵌套，防回归');
@@ -2681,12 +2667,13 @@ test('阶段5：错误文案逐字不变（与重构前基线一致）', functio
     'settings 不允许隐藏（设置面板唯一入口）');
 });
 
-test('阶段5：归一化结果与签名固定（GUID 化后签名为 my5wgt4）', function () {
+test('阶段5：归一化结果与签名固定（内置 id 改名后签名为 mtg16s3）', function () {
   const m = require('../src/model/manifest.js');
   const loaded = m.load();
   assert.strictEqual(loaded.ok, true, loaded.error || '');
-  // 出厂配置 id 全部改 GUID 字面量（2026-12-05 技术债清理），签名由 m902tls 变为 my5wgt4。
-  assert.strictEqual(loaded.signature, 'my5wgt4', '签名应逐字保持 GUID 化后基线值');
+  // 出厂配置 id 全部改 GUID 字面量（2026-12-05 技术债清理）签名 m902tls→my5wgt4；
+  // 内置 timer 改名 minimalist_timer 后签名 mtg16s3（2026-12-05）。
+  assert.strictEqual(loaded.signature, 'mtg16s3', '签名应逐字保持改名后基线值');
   assert.strictEqual(m.signatureOf(loaded.config), loaded.signature);
 
   // 文件夹嵌套仍合法（folder.inFolder=true 的防回归探针）

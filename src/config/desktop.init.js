@@ -43,7 +43,7 @@ module.exports = {
 
   icons: [
     // ── 桌面1 ～常用～ ──
-    { id: 'timer', kind: 'system', name: '极简定时', desktop: 1 },
+    { id: 'minimalist_timer', kind: 'system', name: '极简定时', desktop: 1 },
     { id: 'app_mxa6czf1_y5qehf2v_1', kind: 'miniapp', name: '腾讯文档', desktop: 1, link: '#小程序://腾讯文档/d9H9xhdlPgkYuVD', icon: '/assets/icons/custom_app_mxa6czf1_y5qehf2v_1.png', glyph: '腾', from: '#AACBE2', to: '#76A5C9' },
     { id: 'app_mxa6czf5_uebrwz0c_2', kind: 'miniapp', name: '腾讯药箱', desktop: 1, link: '#小程序://腾讯健康药箱/n0g11Cv4yqAgAOk', icon: '/assets/icons/custom_app_mxa6czf5_uebrwz0c_2.png', glyph: '药', from: '#ADBFBC', to: '#7C9A95' },
     { id: 'app_mxa6czf5_6we9icde_3', kind: 'miniapp', name: '网易云音乐', desktop: 1, link: '#小程序://网易云音乐听歌/OmQUwB4mHH166eH', icon: '/assets/icons/custom_music.png', glyph: '云', from: '#EE6B72', to: '#C62F3C' },

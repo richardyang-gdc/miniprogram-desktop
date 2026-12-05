@@ -77,7 +77,7 @@ function validate(raw) {
     const name = typeof it.name === 'string' ? it.name.trim() : '';
     if (!id) return fail('icons[' + index + '].id 不能为空');
     if (!name) return fail('icons[' + index + '].name 不能为空');
-    // 文案逐字保留；合法性改由 handler.manifestRule.allow 声明（widget/timer/unknown/未注册 kind 均为 false）
+    // 文案逐字保留；合法性改由 handler.manifestRule.allow 声明（widget/unknown/未注册 kind 均为 false）
     const handler = kinds.get(it.kind);
     const rule = handler && handler.manifestRule;
     if (!rule || rule.allow !== true) {

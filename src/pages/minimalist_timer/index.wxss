@@ -4,7 +4,7 @@ page {
   background: #0E0F13;
 }
 
-.timer-screen {
+.minimalist-timer-screen {
   position: relative;
   min-height: 100vh;
   box-sizing: border-box;
@@ -29,7 +29,7 @@ page {
 
 /* ---------- 顶部 ---------- */
 /* 上边距由页面按胶囊实测位置动态下发（headerTop），保证整行落在返回按钮下方 */
-.timer-header {
+.minimalist-timer-header {
   width: 100%;
   padding: 0 40rpx;
   box-sizing: border-box;
@@ -332,7 +332,7 @@ page {
 }
 
 /* ---------- 浅色主题 ---------- */
-.timer-screen.theme-light {
+.minimalist-timer-screen.theme-light {
   background: linear-gradient(165deg, #F6F3ED 0%, #ECE8E0 48%, #DEE4E0 100%);
   color: #333338;
 }
@@ -431,7 +431,7 @@ page {
 /* ---------- 沉浸模式：只留中间的圆环，轻触任意处退出 ---------- */
 /* 返回、导航、按钮栏一起淡出；圆环与中间的计时不动，避免画面重排跳动 */
 .immersive .back-btn,
-.immersive .timer-header,
+.immersive .minimalist-timer-header,
 .immersive .controls {
   opacity: 0;
   pointer-events: none;

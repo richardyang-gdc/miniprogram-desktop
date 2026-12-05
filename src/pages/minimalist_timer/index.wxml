@@ -1,5 +1,5 @@
 <!-- 定时器页面：跟随桌面主题，极简圆环计时 -->
-<view class="timer-screen {{theme === 'light' ? 'theme-light' : ''}} {{immersive ? 'immersive' : ''}}">
+<view class="minimalist-timer-screen {{theme === 'light' ? 'theme-light' : ''}} {{immersive ? 'immersive' : ''}}">
   <!-- 返回：与微信胶囊同高，位于左上角 -->
   <view
     class="back-btn"
@@ -9,7 +9,7 @@
   >‹</view>
 
   <!-- 顶部：模式切换 + 右上角设置（整体下移到返回按钮下方） -->
-  <view class="timer-header" style="padding-top:{{headerTop}}px;">
+  <view class="minimalist-timer-header" style="padding-top:{{headerTop}}px;">
     <view class="mode-tabs">
       <!-- 选中块：跟着切换滑动，不硬跳 -->
       <view class="mode-thumb" style="transform: translateX({{modeIndex * 100}}%);"></view>
