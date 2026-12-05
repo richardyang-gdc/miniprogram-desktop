@@ -6,7 +6,10 @@
  * 「每个功能被点击时做什么」。
  *
  * 扩展契约（新增系统功能只需在 FEATURES 加一条）：
- *   id          全局唯一标识，同时是图标 item.id
+ *   id          全局唯一标识，同时是图标 item.id（本机行为分发用）
+ *   importId    出厂固化 GUID（sys_<uuid>），跨机识别同一内置功能的唯一标识
+ *               ★ 生成一次后永久不变，任何升级都不得重新生成 / 改写；
+ *                 新增系统功能必须同步固化一个新值，禁止留空或本机生成。
  *   name/icon/glyph/from/to   显示信息（用于内置图标补回与字段还原）
  *   launch(page, item)        唯一行为接口：各功能行为各不相同，由自身实现
  *   restore: 'keep' | 'rebuild'  缺位补回策略（无 policy 的原始路径使用）
@@ -26,6 +29,7 @@
 const FEATURES = {
   settings: {
     id: 'settings',
+    importId: 'sys_7f34f3ac-53f1-495b-a9ee-551ccfef9758',
     name: '设置',
     icon: '/assets/icons/settings.png',
     glyph: '⚙',
@@ -40,6 +44,7 @@ const FEATURES = {
 
   minimalist_timer: {
     id: 'minimalist_timer',
+    importId: 'sys_993fd31a-cbf4-42b0-8fc5-e9305e6ad34b',
     name: '极简定时',
     icon: '/assets/icons/clock.jpg',
     glyph: '钟',
@@ -88,13 +93,16 @@ function makeItem(def) {
     glyph: def.glyph,
     from: def.from,
     to: def.to,
-    system: true
+    system: true,
+    importId: def.importId
   };
 }
 
 function applyFields(item, def, displayName) {
   // displayName 仅由出厂配置提供；不传时与原有行为一致（用注册表名称）
   item.name = displayName || def.name;
+  // 出厂固化 GUID：随系统图标落盘，作为跨机导入比对的唯一标识（不用本机 id）。
+  item.importId = def.importId;
   item.icon = def.icon;
   item.glyph = def.glyph;
   item.from = def.from;

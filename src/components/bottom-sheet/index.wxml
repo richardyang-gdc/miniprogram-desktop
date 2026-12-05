@@ -1,0 +1,10 @@
+<view
+  class="sheet-root {{show ? 'sheet-show' : 'sheet-hide'}} {{theme === 'light' ? 'sheet-light' : ''}}"
+  bindtap="onMaskTap"
+  catchtouchmove="noop"
+>
+  <view class="sheet-mask"></view>
+  <view class="sheet-panel" catchtap="onPanelTap">
+    <slot />
+  </view>
+</view>

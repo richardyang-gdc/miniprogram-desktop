@@ -11,9 +11,11 @@
 
 const storage = require('../services/storage.js');
 const migrator = require('../services/migrator.js');
+const layoutImport = require('../services/layout-import.js');
 
 const MAX_SNAPSHOTS = 5;
 const ACTION_SHEET_LIMIT = 6; // wx.showActionSheet 上限
+const MAX_IMPORT_BYTES = 10 * 1024 * 1024; // 导入文件上限 10MB（含 base64 图标）
 
 function clone(value) {
   return value == null ? value : JSON.parse(JSON.stringify(value));
@@ -43,10 +45,30 @@ function pad(n) {
   return n < 10 ? '0' + n : String(n);
 }
 
+// 备份标签时间统一为 YYYY-MM-DD HH:mm:ss（半角冒号）：手动备份、导入前自动备份同格式
 function formatTime(ts) {
   const d = new Date(ts);
-  return pad(d.getMonth() + 1) + '-' + pad(d.getDate()) + ' ' +
+  return d.getFullYear() + '-' + pad(d.getMonth() + 1) + '-' + pad(d.getDate()) + ' ' +
     pad(d.getHours()) + ':' + pad(d.getMinutes()) + ':' + pad(d.getSeconds());
+}
+
+// 导出文件名：wedeskbackup-YYMMDDhhmmss（本地时间，不带扩展名）
+const EXPORT_NAME_PREFIX = 'wedeskbackup-';
+const EXPORT_NAME_MAX = 60;
+
+function defaultExportName(now) {
+  const d = new Date(typeof now === 'number' ? now : Date.now());
+  return EXPORT_NAME_PREFIX + String(d.getFullYear()).slice(2) + pad(d.getMonth() + 1) +
+    pad(d.getDate()) + pad(d.getHours()) + pad(d.getMinutes()) + pad(d.getSeconds());
+}
+
+// 用户自定义名：去掉路径/非法字符与尾部 .json，空名回退默认，过长截断
+function normalizeExportName(raw, now) {
+  const fallback = defaultExportName(now);
+  let name = typeof raw === 'string' ? raw.replace(/[\\/:*?"<>|]/g, '').trim() : '';
+  name = name.replace(/\.json$/i, '').trim();
+  if (!name) return fallback;
+  return name.slice(0, EXPORT_NAME_MAX);
 }
 
 function backupState(state) {
@@ -61,13 +83,14 @@ function snapshotText(state) {
 }
 
 // 纯函数：把当前 state 生成一条新快照，返回新的 backup 数据（最多 5 条）
-function addSnapshot(state, now) {
+// 第三参 labelText 仅用于导入前自动备份：在完整日期后追加「导入前自动备份的布局」；手动备份只有完整日期
+function addSnapshot(state, now, labelText) {
   const ts = typeof now === 'number' ? now : Date.now();
   const list = normalize(backupState(state).snapshots);
   const entry = {
     id: 'bk_' + ts + '_' + Math.random().toString(36).slice(2, 6),
     time: ts,
-    label: formatTime(ts),
+    label: labelText ? formatTime(ts) + ' ' + labelText : formatTime(ts),
     text: snapshotText(state)
   };
   list.unshift(entry);
@@ -100,7 +123,9 @@ function doRestore(page) {
     return;
   }
   wx.showActionSheet({
-    itemList: list.slice(0, ACTION_SHEET_LIMIT).map(function (s) { return s.label + '的布局'; }),
+    itemList: list.slice(0, ACTION_SHEET_LIMIT).map(function (s) {
+      return /布局$/.test(s.label) ? s.label : s.label + '的布局';
+    }),
     success: function (res) {
       if (typeof res.tapIndex !== 'number') return;
       const entry = list[res.tapIndex];
@@ -190,8 +215,32 @@ function buildExportText(state, assets) {
   return JSON.stringify(payload);
 }
 
-// 设置面板最后一行「导出」：同步写本地文件后，在点击调用栈内转发到聊天/文件传输助手。
-function doExport(page) {
+// 导出文件名滑出菜单：由 hidden action 驱动，页面只负责 setData；默认名每次点导出按当前时间生成。
+function openExportPanel(page) {
+  if (!page || typeof page.setData !== 'function') { doExport(page); return; }
+  page.setData({ exportPanel: true, exportName: defaultExportName(Date.now()) });
+}
+
+function closeExportPanel(page) {
+  if (page && typeof page.setData === 'function') page.setData({ exportPanel: false });
+}
+
+// 确认：读取输入框 → 收起滑出菜单 → 在点击调用栈内写文件并转发到聊天
+function confirmExport(page) {
+  const raw = page && page.data ? page.data.exportName : '';
+  closeExportPanel(page);
+  doExport(page, raw);
+}
+
+// 键盘「完成」：微信要求 shareFileMessage 必须来自 tap 点击态，confirm 事件不满足；
+// 因此只收起键盘并提示点面板「确认」，不写文件、不转发，避免误弹「转发未成功」。
+function finishExportInput() {
+  if (typeof wx.hideKeyboard === 'function') wx.hideKeyboard({ fail: function () {} });
+  wx.showToast({ title: '请点「确认」导出', icon: 'none' });
+}
+
+// 设置面板最后一行「导出」：命名确认后同步写本地文件，在点击调用栈内转发到聊天/文件传输助手。
+function doExport(page, customName) {
   if (typeof wx.shareFileMessage !== 'function') {
     wx.showModal({ title: '暂不支持', content: '当前微信版本不支持转发文件，请升级微信后重试。', showCancel: false });
     return;
@@ -204,7 +253,7 @@ function doExport(page) {
   const state = page && page._state ? page._state : storage.loadState();
   const assets = readCustomIcons(state);
   const text = buildExportText(state, assets);
-  const fileName = 'desktop-layout-backup.json';
+  const fileName = normalizeExportName(customName) + '.json';
   const filePath = dir + '/' + fileName;
   try {
     wx.getFileSystemManager().writeFileSync(filePath, text, 'utf8');
@@ -231,6 +280,134 @@ function doExport(page) {
   });
 }
 
+// ---------- 微信文件导入（阶段 2）----------
+
+// 从聊天选 JSON 文件并异步读成文本；取消静默、超限/失败明确提示。
+// 只做 IO，回调把文本交给上层；不构造快照、不落盘。
+function pickAndReadFile(cb) {
+  if (typeof wx.chooseMessageFile !== 'function') {
+    wx.showModal({ title: '暂不支持', content: '当前微信版本不支持从聊天选择文件，请升级微信后重试。', showCancel: false });
+    return;
+  }
+  wx.chooseMessageFile({
+    count: 1,
+    type: 'file',
+    extension: ['json'],
+    success: function (res) {
+      const file = res && res.tempFiles && res.tempFiles[0];
+      if (!file) return;
+      if (typeof file.size === 'number' && file.size > MAX_IMPORT_BYTES) {
+        wx.showModal({ title: '文件过大', content: '文件超过 10MB，无法导入。', showCancel: false });
+        return;
+      }
+      const fm = wx.getFileSystemManager ? wx.getFileSystemManager() : null;
+      if (!fm || typeof fm.readFile !== 'function') {
+        wx.showModal({ title: '读取失败', content: '文件系统不可用，请重试。', showCancel: false });
+        return;
+      }
+      fm.readFile({
+        filePath: file.path,
+        encoding: 'utf8',
+        success: function (r) { cb(String((r && r.data) || '')); },
+        fail: function () {
+          wx.showModal({ title: '读取失败', content: '读取文件失败，请重试。', showCancel: false });
+        }
+      });
+    },
+    fail: function () {} // 用户取消选文件，静默
+  });
+}
+
+// 模式选择：选中「增量导入 / 覆盖导入」后直接回调执行，不再二次确认；取消静默。
+function selectMode(cb) {
+  wx.showActionSheet({
+    itemList: ['增量导入', '覆盖导入'],
+    success: function (res) {
+      if (typeof res.tapIndex !== 'number') return;
+      cb(res.tapIndex === 0 ? 'incremental' : 'overwrite');
+    },
+    fail: function () {} // 用户取消模式选择，静默
+  });
+}
+
+// 写回自定义图标：必须全部成功才落盘 state（失败已 modal 提示，返回 false）。
+function writeImportImages(writes) {
+  if (!writes || !writes.length) return true;
+  const fm = wx.getFileSystemManager ? wx.getFileSystemManager() : null;
+  if (!fm || typeof fm.writeFileSync !== 'function') {
+    wx.showModal({ title: '导入失败', content: '文件系统不可用，已保留原有数据。', showCancel: false });
+    return false;
+  }
+  for (let i = 0; i < writes.length; i++) {
+    try {
+      fm.writeFileSync(writes[i].path, writes[i].base64, 'base64');
+    } catch (e) {
+      wx.showModal({ title: '导入失败', content: '写入自定义图标失败，已保留原有数据。', showCancel: false });
+      return false;
+    }
+  }
+  return true;
+}
+
+/**
+ * 数据合并与落盘（阶段 2 核心）。current 为操作前的权威 state（不修改）。
+ * - 工作副本 clone：mergeIncremental 原地改副本，失败时 page._state 不被污染
+ * - 快照在 merge 前基于操作前 state 构造，并入最终落盘 state 的 features.backup
+ * - addSnapshot 内部已保留本机原有 snapshots 列表（去重截断 5 条）
+ * - 增量只重映射 added 图标；覆盖全量重映射
+ */
+function applyImport(page, current, mode, parsed) {
+  const working = clone(current);
+  const nextBackup = addSnapshot(working, undefined, '导入前自动备份的布局'); // 必须在 merge 前：merge 会原地改 working
+  let result = { added: [], skipped: [], createdFolders: [], renamed: [] };
+  let finalState = parsed.state;
+  if (mode === 'overwrite') {
+    finalState = clone(parsed.state);
+  } else {
+    result = layoutImport.mergeIncremental(working, parsed.state);
+    finalState = result.state;
+  }
+  // 新快照 + 本机原有备份历史并入最终落盘 state
+  finalState.features = finalState.features || {};
+  finalState.features.backup = { snapshots: clone(nextBackup.snapshots) };
+  // 路径重映射：增量只写新图标图片；覆盖写全部
+  const only = mode === 'incremental' ? result.added : null;
+  const remapped = layoutImport.remapIconPaths(finalState, parsed.customIcons, only);
+  if (!writeImportImages(remapped.writes)) return null; // 写图失败：不落盘
+  const saved = persist(page, remapped.state);
+  if (page && typeof page.reloadFromStorage === 'function') page.reloadFromStorage();
+  showImportResult(mode, result);
+  return { state: saved, result: result, writes: remapped.writes };
+}
+
+function showImportResult(mode, result) {
+  if (mode === 'overwrite') {
+    wx.showToast({ title: '已覆盖导入', icon: 'success' });
+    return;
+  }
+  const n = result.added.length;
+  const m = result.renamed.length;
+  wx.showToast({
+    title: '已导入' + n + '项' + (m ? '（' + m + '项改名）' : ''),
+    icon: 'success'
+  });
+}
+
+// 编排：选择/读取 → 解析校验 → 模式选择 → 直接合并落盘。取消静默、失败明确提示。
+function doImport(page) {
+  pickAndReadFile(function (text) {
+    const parsed = layoutImport.parseImportText(text);
+    if (!parsed.ok) {
+      wx.showModal({ title: '导入失败', content: parsed.error, showCancel: false });
+      return;
+    }
+    selectMode(function (mode) {
+      const current = page && page._state ? page._state : storage.loadState();
+      applyImport(page, current, mode, parsed);
+    });
+  });
+}
+
 const actions = [
   {
     id: 'backupSave',
@@ -251,11 +428,38 @@ const actions = [
     }
   },
   {
-    // 导出完整桌面：设置面板最下方独立一行触发；hidden 使其不占用「备份恢复」行的 chip 位
+    // 导出完整桌面：先滑出文件名菜单（与导入模式菜单同款），确认后才写文件；hidden 不占 chip 位
     id: 'exportLayout',
     title: '导出',
     hidden: true,
-    run: function (page) { doExport(page); }
+    run: function (page) { openExportPanel(page); }
+  },
+  {
+    // 导出文件名菜单确认 / 取消：供页面单行接线，不渲染成按钮
+    id: 'exportConfirm',
+    title: '导出确认',
+    hidden: true,
+    run: function (page) { confirmExport(page); }
+  },
+  {
+    id: 'exportCancel',
+    title: '导出取消',
+    hidden: true,
+    run: function (page) { closeExportPanel(page); }
+  },
+  {
+    // 键盘「完成」：只收键盘 + 提示点确认，不触发转发（无 tap 点击态）
+    id: 'exportDone',
+    title: '导出输入完成',
+    hidden: true,
+    run: function () { finishExportInput(); }
+  },
+  {
+    // 从聊天导入完整桌面：与导出同一行的「导入」chip 触发；hidden 不占备份恢复行 chip 位
+    id: 'importLayout',
+    title: '导入',
+    hidden: true,
+    run: function (page) { doImport(page); }
   }
 ];
 
@@ -279,5 +483,19 @@ module.exports = {
   addSnapshot: addSnapshot,
   backupState: backupState,
   buildExportText: buildExportText,
-  collectCustomIconPaths: collectCustomIconPaths
+  collectCustomIconPaths: collectCustomIconPaths,
+  // 导出命名：纯函数 + hidden action 编排，供测试直接调用
+  defaultExportName: defaultExportName,
+  normalizeExportName: normalizeExportName,
+  openExportPanel: openExportPanel,
+  closeExportPanel: closeExportPanel,
+  confirmExport: confirmExport,
+  finishExportInput: finishExportInput,
+  // 导入流水线：供测试直接调用的内部函数（行为由 doImport 编排）
+  doImport: doImport,
+  pickAndReadFile: pickAndReadFile,
+  selectMode: selectMode,
+  applyImport: applyImport,
+  writeImportImages: writeImportImages,
+  MAX_IMPORT_BYTES: MAX_IMPORT_BYTES
 };

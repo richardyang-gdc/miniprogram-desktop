@@ -1,5 +1,8 @@
 {
   "navigationBarTitleText": "",
   "navigationStyle": "custom",
-  "backgroundColor": "#EAE6DD"
+  "backgroundColor": "#EAE6DD",
+  "usingComponents": {
+    "bottom-sheet": "/components/bottom-sheet/index"
+  }
 }

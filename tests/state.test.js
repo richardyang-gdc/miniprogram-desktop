@@ -770,10 +770,33 @@ test('阶段四 4.3：addSnapshot 最多保留 5 条、最新在前、数据写�
   const list = state.features.backup.snapshots;
   assert.strictEqual(list.length, 5, '最多保留 5 条快照');
   assert.ok(list[0].time > list[1].time, '最新快照排在最前');
-  assert.ok(/^\d{2}-\d{2} \d{2}:\d{2}:\d{2}$/.test(list[0].label), '时间标签格式应可读');
+  assert.ok(/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$/.test(list[0].label), '备份标签用完整年-月-日');
   // 快照文本排除 backup 自身，避免嵌套膨胀
   const payload = JSON.parse(list[0].text);
   assert.strictEqual(payload.state.features.backup, undefined, '快照不应嵌套 backup 列表');
+});
+
+test('导入前自动备份：标签用完整日期时间，恢复菜单不重复补「的布局」', function () {
+  const backupFeature = require('../src/features/backup.js');
+  const ts = new Date(2026, 11, 5, 21, 0, 34).getTime();
+  const snapped = backupFeature.addSnapshot({}, ts, '导入前自动备份的布局');
+  const expected = '2026-12-05 21:00:34 导入前自动备份的布局';
+  assert.strictEqual(snapped.snapshots[0].label, expected, '标签按用户给定格式');
+
+  let items = null;
+  const oldSheet = global.wx.showActionSheet;
+  const oldModal = global.wx.showModal;
+  try {
+    global.wx.showActionSheet = function (o) { items = o.itemList; };
+    global.wx.showModal = function () {};
+    features.getAction('backup', 'backupRestore').run({
+      _state: { features: { backup: snapped } }
+    });
+  } finally {
+    global.wx.showActionSheet = oldSheet;
+    global.wx.showModal = oldModal;
+  }
+  assert.deepStrictEqual(items, [expected], '恢复菜单不重复补后缀');
 });
 
 test('阶段四 4.3：快照列表随 storage 序列化完整往返', function () {
@@ -790,7 +813,7 @@ test('阶段四 4.3：快照列表随 storage 序列化完整往返', function (
   assert.strictEqual(imported.state.features.backup.snapshots[0].text, snap.snapshots[0].text);
 });
 
-skip('确认弹窗属 UI 行为，放入真机验收（导出/导入二次确认不在此测）');
+skip('确认弹窗属 UI 行为，放入真机验收（仅导出命名确认；导入已取消二次确认）');
 
 // 回归（2026-12-02）：文件夹 children 的增删改必须能落盘。
 // 旧实现里 sync() 用 data.children 重建 item.children，而页面/拖拽改的是 children，
@@ -2812,5 +2835,775 @@ console.log('\n[粘贴链接自动提取名称]');
     assert.ok(/^app_/.test(idUtil.makeItemId()), '缺省应为 app_ 前缀');
   });
 }
+
+// ---------- 阶段 1：微信文件导入 · 纯函数层 ----------
+{
+  const li = require('../src/services/layout-import.js');
+  const idUtil = require('../src/utils/id.js');
+  const placeholderCleanup = require('../src/services/placeholder-cleanup.js');
+
+  const IMPORT_IDS = {
+    settings: 'sys_7f34f3ac-53f1-495b-a9ee-551ccfef9758',
+    minimalist_timer: 'sys_993fd31a-cbf4-42b0-8fc5-e9305e6ad34b'
+  };
+  let n = 0;
+  function item(name, link, extra) {
+    n++;
+    return Object.assign({
+      id: 'x' + n, kind: 'miniapp', name: name, link: link, icon: '', type: 'app', demo: false
+    }, extra || {});
+  }
+  function folder(name, children) {
+    n++;
+    return { id: 'f' + n, kind: 'folder', type: 'folder', name: name, children: children || [] };
+  }
+  function stateOf(pages, dock, extra) {
+    return Object.assign({
+      version: 4, pages: pages || [], dock: dock || [], recent: [],
+      settings: { theme: 'dark' }, features: {}
+    }, extra || {});
+  }
+
+  // === 内置 importId 固化值逐字断言 ===
+  test('阶段1：内置功能 importId 出厂固化值逐字固定，注册表与图标对象都带', function () {
+    assert.strictEqual(systemFeatures.get('settings').importId, IMPORT_IDS.settings);
+    assert.strictEqual(systemFeatures.get('minimalist_timer').importId, IMPORT_IDS.minimalist_timer);
+    ['settings', 'minimalist_timer'].forEach(function (id) {
+      const def = systemFeatures.get(id);
+      const made = appItem.sync(appItem.fromLegacy(systemFeatures.makeItem(def)));
+      assert.strictEqual(made.importId, IMPORT_IDS[id], id + ' 的图标对象应带固化 importId');
+    });
+    assert.strictEqual(manifest.load().signature, 'mtg16s3', '加 importId 不改签名');
+  });
+
+  test('阶段1：importKey 注册表——6 个 handler 全声明，各类型键规则正确', function () {
+    kinds.all().forEach(function (h) {
+      assert.strictEqual(typeof h.importKey, 'function', h.id + ' 必须声明 importKey');
+    });
+    assert.strictEqual(li.keyOf(item('A', '  LINK_A  ')), 'miniapp:LINK_A', '小程序按 link trim');
+    assert.strictEqual(li.keyOf(item('A', '', { data: { link: 'DL' } })), 'miniapp:DL', '小程序 data.link 兜底');
+    assert.strictEqual(li.keyOf({ id: 'a', kind: 'article', name: '文', url: '  U  ' }), 'article:U');
+    assert.strictEqual(li.keyOf({ id: 'a', kind: 'article', name: '文', data: { url: 'DU' } }), 'article:DU');
+    assert.strictEqual(li.keyOf({ id: 'settings', kind: 'system', name: '设置' }), 'system:' + IMPORT_IDS.settings,
+      '系统按固化 importId，不用本机 id');
+    assert.strictEqual(li.keyOf({ id: 'whatever', kind: 'system', name: 'X', importId: 'sys_X' }), 'system:sys_X');
+    assert.strictEqual(li.keyOf(folder('X')), null, '文件夹不参与判重');
+    assert.strictEqual(li.keyOf({ id: 'w', kind: 'widget' }), null, 'widget 跳过');
+    assert.strictEqual(li.keyOf({ id: 'u', kind: 'unknown' }), null, 'unknown 跳过');
+  });
+
+  // === buildKeySet ===
+  test('阶段1：buildKeySet 全量扫描桌面/文件夹递归/Dock，文件夹不进集合', function () {
+    const s = stateOf(
+      [pageModel.create([
+        item('A', 'LA'),
+        folder('FX', [item('C', 'LC'), folder('FY', [item('D', 'LD')])])
+      ], { name: '桌面1' })],
+      [item('A', 'LA'), item('B', 'LB')]
+    );
+    const keys = li.buildKeySet(s);
+    assert.deepStrictEqual(keys, {
+      'miniapp:LA': true, 'miniapp:LC': true, 'miniapp:LD': true, 'miniapp:LB': true
+    });
+  });
+
+  // === 图标驱动增量 ===
+  test('阶段1：增量——命中跳过（含不同 id 同链）、未命中追加到对应桌面末尾', function () {
+    const cur = stateOf([pageModel.create([
+      item('A', 'LA'), item('OLD', 'LOLD')
+    ], { key: 1, name: '桌面1' })]);
+    const inc = stateOf([pageModel.create([
+      item('A2', 'LA'), item('B', 'LB')
+    ], { key: 1, name: '桌面1' })]);
+    const r = li.mergeIncremental(cur, inc);
+    assert.strictEqual(r.added.length, 1, '只追加 1 个新链接');
+    assert.strictEqual(itemsOf(r.state.pages[0])[2].name, 'B', '追加到末尾');
+    assert.strictEqual(itemsOf(r.state.pages[0])[0].name, 'A', '本机原图标不动');
+    assert.ok(r.skipped.some(function (x) { return x.name === 'A2'; }), '同链不同 id 命中跳过');
+  });
+
+  test('阶段1：增量——桌面按名称对应，本机无该名则新建（key/name 取导入文件），Dock 来源进第一个桌面', function () {
+    const cur = stateOf([pageModel.create([item('A', 'LA')], { key: 1, name: '桌面1' })]);
+    const inc = stateOf([
+      pageModel.create([item('B', 'LB')], { key: 1, name: '桌面1' }),
+      pageModel.create([item('C', 'LC')], { key: 2, name: '工作' })
+    ], [item('DB', 'LDB')]);
+    const r = li.mergeIncremental(cur, inc);
+    assert.strictEqual(r.state.pages.length, 2, '新建桌面2');
+    assert.strictEqual(r.state.pages[1].key, 2, 'key 取导入文件');
+    assert.strictEqual(r.state.pages[1].name, '工作', 'name 取导入文件');
+    assert.strictEqual(itemsOf(r.state.pages[1])[0].name, 'C');
+    assert.strictEqual(itemsOf(r.state.pages[0])[1].name, 'B', '导入桌面1的B进桌面1');
+    assert.strictEqual(itemsOf(r.state.pages[0])[2].name, 'DB', 'Dock 来源进桌面1末尾');
+  });
+
+  test('阶段1：增量——缺中间桌面时逐页按自身序号取 name/key，不复用末页信息', function () {
+    const cur = stateOf([pageModel.create([], { key: 1, name: '桌面1' })]);
+    const inc = stateOf([
+      pageModel.create([], { key: 1, name: '桌面1' }),
+      pageModel.create([item('B', 'LB')], { key: 2, name: '桌面2' }),
+      pageModel.create([item('C', 'LC')], { key: 3, name: '桌面3' })
+    ]);
+    const r = li.mergeIncremental(cur, inc);
+    assert.deepStrictEqual(r.state.pages.map(function (p) { return p.name; }), ['桌面1', '桌面2', '桌面3']);
+    assert.deepStrictEqual(r.state.pages.map(function (p) { return p.key; }), [1, 2, 3]);
+    assert.strictEqual(itemsOf(r.state.pages[1])[0].name, 'B');
+    assert.strictEqual(itemsOf(r.state.pages[2])[0].name, 'C');
+  });
+
+  // === 文件夹落位 ===
+  test('阶段1：增量——同名文件夹命中追加 children，本机原有 children 不动；嵌套递归新建', function () {
+    const cur = stateOf([pageModel.create([
+      folder('FX', [item('OLD', 'LOLD')])
+    ], { key: 1, name: '桌面1' })]);
+    const inc = stateOf([pageModel.create([
+      folder('FX', [
+        item('NEW', 'LNEW'),
+        folder('FY', [item('DEEP', 'LDEEP')])
+      ])
+    ], { key: 1, name: '桌面1' })]);
+    const r = li.mergeIncremental(cur, inc);
+    const fx = itemsOf(r.state.pages[0]).filter(function (x) { return x.name === 'FX'; })[0];
+    assert.strictEqual(fx.children.length, 3, 'FX 追加 NEW 与嵌套文件夹 FY 后共 3 个');
+    assert.strictEqual(fx.children[0].name, 'OLD', '原有 children 不动');
+    assert.strictEqual(fx.children[1].name, 'NEW');
+    const fy = fx.children.filter(function (x) { return x.name === 'FY'; })[0];
+    assert.ok(fy && fy.children[0].name === 'DEEP', '嵌套文件夹递归新建');
+  });
+
+  test('阶段1：增量——图标全命中时不新建任何文件夹（幂等来源）', function () {
+    const cur = stateOf([pageModel.create([item('A', 'LA')], { key: 1, name: '桌面1' })]);
+    const inc = stateOf([pageModel.create([
+      item('A2', 'LA'), folder('GHOST', [item('A3', 'LA')])
+    ], { key: 1, name: '桌面1' })]);
+    const r = li.mergeIncremental(cur, inc);
+    assert.strictEqual(r.added.length, 0);
+    assert.strictEqual(r.createdFolders.length, 0, '不该为全命中的图标创建文件夹');
+    assert.strictEqual(itemsOf(r.state.pages[0]).length, 1);
+  });
+
+  test('阶段1：连续两次导入同一文件——第二次全跳过、不建文件夹、不改名', function () {
+    const cur = stateOf([pageModel.create([item('A', 'LA')], { key: 1, name: '桌面1' })]);
+    const inc = stateOf([pageModel.create([
+      item('B', 'LB'), folder('FX', [item('C', 'LC')])
+    ], { key: 1, name: '桌面1' })]);
+    const r1 = li.mergeIncremental(cur, inc);
+    const before = JSON.stringify(r1.state.pages.map(function (p) { return p.name + ':' + p.items.map(function (x) { return x.name; }); }));
+    const r2 = li.mergeIncremental(r1.state, inc);
+    assert.strictEqual(r2.added.length, 0, '二次 added 为 0');
+    assert.strictEqual(r2.createdFolders.length, 0, '二次不建文件夹');
+    assert.strictEqual(r2.renamed.length, 0, '二次不改名');
+    assert.strictEqual(JSON.stringify(r2.state.pages.map(function (p) { return p.name + ':' + p.items.map(function (x) { return x.name; }); })), before,
+      '二次导入后布局逐字不变');
+  });
+
+  // === 重名方案 A ===
+  test('阶段1：重名方案A——同名不同链图标追加改名「（导入）」，占用递增，名称不参与判重', function () {
+    const cur = stateOf([pageModel.create([
+      item('A', 'LA'), item('A（导入）', 'LX')
+    ], { key: 1, name: '桌面1' })]);
+    const inc = stateOf([pageModel.create([item('A', 'LNEW')], { key: 1, name: '桌面1' })]);
+    const r = li.mergeIncremental(cur, inc);
+    const added = r.added[0];
+    assert.strictEqual(added.name, 'A（导入2）', '占用递增');
+    assert.ok(r.renamed.some(function (x) { return x.type === 'item' && x.to === 'A（导入2）'; }));
+    assert.strictEqual(itemsOf(r.state.pages[0])[0].name, 'A', '本机原图标不改');
+  });
+
+  test('阶段1：重名方案A——桌面重名新建改名，文件夹跨桌面重名新建「（导入）」', function () {
+    const cur = stateOf([
+      pageModel.create([folder('FX', [item('OLD', 'LOLD')])], { key: 1, name: '桌面1' })
+    ]);
+    const inc = stateOf([
+      pageModel.create([], { key: 1, name: '桌面1' }),
+      pageModel.create([folder('FX', [item('NEW', 'LNEW')])], { key: 2, name: '桌面1' })
+    ]);
+    const r = li.mergeIncremental(cur, inc);
+    assert.strictEqual(r.state.pages[1].name, '桌面1（导入）', '桌面重名加后缀');
+    assert.ok(r.renamed.some(function (x) { return x.type === 'page' && x.to === '桌面1（导入）'; }));
+    assert.strictEqual(itemsOf(r.state.pages[0])[0].name, 'FX', '本机原文件夹不改');
+    assert.strictEqual(itemsOf(r.state.pages[1])[0].name, 'FX（导入）', '跨桌面同名文件夹加后缀');
+    assert.ok(r.renamed.some(function (x) { return x.type === 'folder' && x.to === 'FX（导入）'; }));
+  });
+
+  test('阶段1：widget / unknown 图标不追加；内置图标按 importId 判重命中跳过', function () {
+    const cur = stateOf([pageModel.create([
+      { id: 'settings', kind: 'system', name: '设置', system: true, type: 'app', importId: IMPORT_IDS.settings }
+    ], { key: 1, name: '桌面1' })]);
+    const inc = stateOf([pageModel.create([
+      { id: 'another', kind: 'system', name: '设置', system: true, type: 'app', importId: IMPORT_IDS.settings },
+      { id: 'w', kind: 'widget', name: 'W', type: 'app' },
+      { id: 'u', kind: 'unknown', name: 'U', type: 'app' }
+    ], { key: 1, name: '桌面1' })]);
+    const r = li.mergeIncremental(cur, inc);
+    assert.strictEqual(r.added.length, 0, '内置命中 + widget/unknown 跳过 → 全不追加');
+    assert.strictEqual(itemsOf(r.state.pages[0]).length, 1);
+  });
+
+  // === 解析提升链 ===
+  test('阶段1：parseImportText 解析校验 + 出厂签名/清理标记提升，不落盘', function () {
+    resetStore();
+    const s = stateOf([pageModel.create([item('A', 'LA')], { name: '桌面1' })]);
+    const parsed = li.parseImportText(storage.exportState(s));
+    assert.strictEqual(parsed.ok, true);
+    assert.strictEqual(parsed.state.features[manifest.FEATURE_KEY].signature, 'mtg16s3');
+    assert.strictEqual(parsed.state.features[placeholderCleanup.CLEANUP_KEY].done, true);
+    assert.strictEqual(parsed.state.version, 4);
+    assert.strictEqual(global.wx.getStorageSync(storage.STATE_KEY), '', '不落盘');
+  });
+
+  test('阶段1：parseImportText 非法 JSON / 缺字段 → ok:false 且不抛错', function () {
+    assert.strictEqual(li.parseImportText('{bad').ok, false);
+    assert.strictEqual(li.parseImportText('{}').ok, false);
+    assert.strictEqual(li.parseImportText(JSON.stringify({ state: { pages: [] } })).ok, false);
+  });
+
+  // === 路径重映射 ===
+  test('阶段1：remapIconPaths 生成新文件名保留扩展名、不覆盖原路径、state.icon 同步改写', function () {
+    const old = 'wxfile://usr/icon_123.png';
+    const s = stateOf([pageModel.create([
+      item('IMG', 'LIMG', { icon: old }), folder('FX', [item('IMG2', 'LIMG2', { icon: old })])
+    ], { name: '桌面1' })]);
+    const r = li.remapIconPaths(s, { 'wxfile://usr/icon_123.png': 'BASE64DATA' });
+    assert.strictEqual(r.writes.length, 1, '同路径只写一次');
+    assert.strictEqual(r.writes[0].path.indexOf('wxfile://'), 0);
+    assert.ok(/\.png$/.test(r.writes[0].path), '扩展名保留');
+    assert.notStrictEqual(r.writes[0].path, old, '不覆盖原路径');
+    assert.strictEqual(itemsOf(r.state.pages[0])[0].icon, r.writes[0].path, 'state.icon 改写');
+    assert.strictEqual(itemsOf(r.state.pages[0])[1].children[0].icon, r.writes[0].path, '文件夹子项 icon 同步改写');
+  });
+
+  test('阶段1：remapIconPaths 无 customIcons 命中时 writes 为空、state 不变', function () {
+    const s = stateOf([pageModel.create([item('A', 'LA', { icon: 'wxfile://usr/x.png' })], { name: '桌面1' })]);
+    const r = li.remapIconPaths(s, {});
+    assert.strictEqual(r.writes.length, 0);
+    assert.strictEqual(itemsOf(r.state.pages[0])[0].icon, 'wxfile://usr/x.png');
+  });
+
+  // === 桌面按名称匹配 + 按导出顺序重排（2026-12-05 真机 bug 回归）===
+  test('阶段1回归：本机删掉桌面2后导入——桌面2重建、图标不串到桌面3、顺序按导出', function () {
+    const cur = stateOf([
+      pageModel.create([item('本机A', 'LA')], { key: 1, name: '桌面1' }),
+      pageModel.create([item('本机C', 'LC')], { key: 3, name: '桌面3' })
+    ]);
+    const inc = stateOf([
+      pageModel.create([item('A', 'LA')], { key: 1, name: '桌面1' }),
+      pageModel.create([item('B', 'LB')], { key: 2, name: '桌面2' }),
+      pageModel.create([item('C', 'LC')], { key: 3, name: '桌面3' })
+    ]);
+    const r = li.mergeIncremental(cur, inc);
+    assert.deepStrictEqual(r.state.pages.map(function (p) { return p.name; }), ['桌面1', '桌面2', '桌面3'],
+      '桌面顺序严格按导出文件');
+    assert.strictEqual(r.state.pages[1].key, 2, '重建的桌面2 取导出 key');
+    assert.strictEqual(itemsOf(r.state.pages[1])[0].name, 'B', 'B 进重建的桌面2');
+    assert.deepStrictEqual(itemsOf(r.state.pages[2]).map(function (i) { return i.name; }), ['本机C'],
+      '桌面3 只有本机原图标，不再串入 B');
+    const r2 = li.mergeIncremental(r.state, inc);
+    assert.strictEqual(r2.added.length, 0, '二次导入幂等');
+  });
+
+  test('阶段1回归：完全按导出顺序——本机已有桌面会被重排（用户已知代价）', function () {
+    const cur = stateOf([
+      pageModel.create([item('C', 'LC')], { key: 3, name: '桌面3' }),
+      pageModel.create([item('A', 'LA')], { key: 1, name: '桌面1' })
+    ]);
+    const inc = stateOf([
+      pageModel.create([item('A', 'LA')], { key: 1, name: '桌面1' }),
+      pageModel.create([item('C', 'LC')], { key: 3, name: '桌面3' })
+    ]);
+    const r = li.mergeIncremental(cur, inc);
+    assert.deepStrictEqual(r.state.pages.map(function (p) { return p.name; }), ['桌面1', '桌面3']);
+    assert.strictEqual(r.added.length, 0, '只是重排，不新增图标');
+  });
+
+  test('阶段1回归：桌面名不存在则新建——key 相同但名字不同不得误命中', function () {
+    const cur = stateOf([
+      pageModel.create([item('A', 'LA')], { key: 1, name: '桌面1' }),
+      pageModel.create([item('X', 'LX')], { key: 2, name: '自定义' })
+    ]);
+    const inc = stateOf([
+      pageModel.create([item('A', 'LA')], { key: 1, name: '桌面1' }),
+      pageModel.create([item('Y', 'LY')], { key: 2, name: '桌面2' })
+    ]);
+    const r = li.mergeIncremental(cur, inc);
+    const p2 = r.state.pages.filter(function (p) { return p.name === '桌面2'; })[0];
+    assert.ok(p2, '桌面2 必须新建，不能复用 key=2 的「自定义」');
+    assert.strictEqual(p2.key, undefined, 'key 冲突时不写 key，避免下次 sync 塞错桌面');
+    assert.strictEqual(itemsOf(p2)[0].name, 'Y');
+    assert.ok(r.state.pages.some(function (p) { return p.name === '自定义'; }), '本机原有桌面保留');
+  });
+
+  test('阶段1回归：空名桌面按 key 兜底，多个空名页不互相合并', function () {
+    const cur = stateOf([
+      pageModel.create([item('A', 'LA')], { key: 1, name: '' }),
+      pageModel.create([item('B', 'LB')], { key: 2, name: '' })
+    ]);
+    const inc = stateOf([
+      pageModel.create([item('A', 'LA')], { key: 1, name: '' }),
+      pageModel.create([item('B', 'LB')], { key: 2, name: '' })
+    ]);
+    const r = li.mergeIncremental(cur, inc);
+    assert.strictEqual(r.state.pages.length, 2, '两个空名页各自独立');
+    assert.deepStrictEqual(itemsOf(r.state.pages[0]).map(function (i) { return i.name; }), ['A']);
+    assert.deepStrictEqual(itemsOf(r.state.pages[1]).map(function (i) { return i.name; }), ['B']);
+  });
+
+  test('阶段1回归：本机额外桌面保留并置后，不丢数据', function () {
+    const cur = stateOf([
+      pageModel.create([item('A', 'LA')], { key: 1, name: '桌面1' }),
+      pageModel.create([item('Z', 'LZ')], { key: 9, name: '我的空间' })
+    ]);
+    const inc = stateOf([pageModel.create([item('A', 'LA')], { key: 1, name: '桌面1' })]);
+    const r = li.mergeIncremental(cur, inc);
+    assert.deepStrictEqual(r.state.pages.map(function (p) { return p.name; }), ['桌面1', '我的空间']);
+    assert.strictEqual(itemsOf(r.state.pages[1])[0].name, 'Z');
+  });
+
+  test('阶段1回归：桌面满 20 个图标时新建承接页，图标不丢失', function () {
+    const full = [];
+    for (let i = 0; i < 20; i++) full.push(item('P' + i, 'LP' + i));
+    const cur = stateOf([pageModel.create(full, { key: 1, name: '桌面1' })]);
+    const inc = stateOf([pageModel.create(full.concat([item('NEW', 'LNEW')]), { key: 1, name: '桌面1' })]);
+    const r = li.mergeIncremental(cur, inc);
+    assert.strictEqual(r.state.pages.length, 2, '满页后新建承接页');
+    assert.strictEqual(itemsOf(r.state.pages[1])[0].name, 'NEW', '新图标进承接页');
+    assert.strictEqual(itemsOf(r.state.pages[0]).length, 20, '原页 20 个不动');
+  });
+}
+
+// ---------- 阶段 2：微信文件导入 · 流水线与 UI 接线 ----------
+{
+  const fs = require('fs');
+  const backupFeature = require('../src/features/backup.js');
+  const featureRegistry = require('../src/registry/features.js');
+
+  // 临时替换 wx 方法，测试后还原（测试框架为同步，异步 API 用同步回调桩）
+  function withWx(overrides, fn) {
+    const saved = {};
+    Object.keys(overrides).forEach(function (k) { saved[k] = global.wx[k]; global.wx[k] = overrides[k]; });
+    try { fn(); } finally {
+      Object.keys(saved).forEach(function (k) {
+        if (saved[k] === undefined) delete global.wx[k]; else global.wx[k] = saved[k];
+      });
+    }
+  }
+  function mkPage() {
+    return {
+      _state: null,
+      reloaded: 0,
+      reloadFromStorage: function () { this.reloaded++; }
+    };
+  }
+  let n2 = 0;
+  function it2(name, link, extra) {
+    n2++;
+    return Object.assign({ id: 'x' + n2, kind: 'miniapp', name: name, link: link, icon: '', type: 'app' }, extra || {});
+  }
+  function st2(pages, features) {
+    return {
+      version: 4, pages: pages || [], dock: [], recent: [], settings: { theme: 'dark' },
+      features: features || {}
+    };
+  }
+  const parsed = function (state, assets) {
+    return { ok: true, state: state, customIcons: assets || {} };
+  };
+
+  // === 增量流水线：快照并入落盘 state、保留本机备份历史、只写新增图标图片 ===
+  test('阶段2：applyImport 增量——快照并入落盘 state、保留本机备份历史、toast 汇总', function () {
+    resetStore();
+    const oldSnap = { id: 'old1', time: 111, label: '旧备份', text: 'OLDPAYLOAD' };
+    const current = st2([pageModel.create([it2('A', 'LA')], { name: 'D1' })], {
+      backup: { snapshots: [oldSnap] }
+    });
+    const incoming = st2([pageModel.create([it2('A', 'LA'), it2('B', 'LB')], { name: 'D1' })]);
+    const page = mkPage();
+    const wrote = [];
+    const toasted = [];
+    withWx({
+      showToast: function (o) { toasted.push(o); },
+      getFileSystemManager: function () {
+        return { writeFileSync: function (p, d, e) { wrote.push({ p: p, d: d, e: e }); } };
+      }
+    }, function () {
+      const r = backupFeature.applyImport(page, current, 'incremental', parsed(incoming));
+      assert.ok(r, '落盘成功');
+      assert.strictEqual(r.result.added.length, 1, '只追加新图标 B');
+      assert.strictEqual(r.result.skipped.length, 1, 'A 命中跳过');
+      assert.strictEqual(page.reloaded, 1, 'reloadFromStorage 调用一次');
+      assert.strictEqual(page._state.pages.length, 1);
+      const snaps = page._state.features.backup.snapshots;
+      assert.strictEqual(snaps.length, 2, '新快照 + 本机原有备份历史');
+      assert.ok(/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2} 导入前自动备份的布局$/.test(snaps[0].label),
+        '导入前自动备份标签用完整日期 + 半角冒号');
+      assert.strictEqual(snaps[1].id, 'old1', '旧备份仍在');
+      assert.ok(snaps[0].text.indexOf('"state"') > -1, '新快照文本为 exportState 结构');
+      assert.strictEqual(toasted.length, 1);
+      assert.ok(/已导入1项/.test(toasted[0].title));
+      assert.strictEqual(wrote.length, 0, '无自定义图标时不写图片');
+    });
+  });
+
+  test('阶段2：applyImport 增量——自定义图标只写新增项，跳过项图片不被覆盖', function () {
+    resetStore();
+    const samePath = 'wxfile://usr/same.png';
+    const current = st2([pageModel.create([it2('OLD', 'LOLD', { icon: samePath })], { name: 'D1' })]);
+    const incoming = st2([pageModel.create([
+      it2('OLD', 'LOLD', { icon: samePath }), // 命中跳过，图片不应改写
+      it2('NEW', 'LNEW', { icon: samePath })  // 新增，图片写回新路径
+    ], { name: 'D1' })]);
+    const page = mkPage();
+    const wrote = [];
+    withWx({
+      showToast: function () {},
+      getFileSystemManager: function () {
+        return { writeFileSync: function (p, d, e) { wrote.push({ p: p, d: d, e: e }); } };
+      }
+    }, function () {
+      const r = backupFeature.applyImport(page, current, 'incremental', parsed(incoming, { [samePath]: 'BASE64' }));
+      assert.ok(r);
+      assert.strictEqual(wrote.length, 1, '只写 1 张新图标图片');
+      assert.strictEqual(wrote[0].e, 'base64', '以 base64 写回');
+      const items = itemsOf(page._state.pages[0]);
+      assert.strictEqual(items[0].icon, samePath, '跳过项 OLD 图片路径不变');
+      assert.ok(items[1].icon.indexOf('import_') > -1, '新增项 NEW 图片改写到新路径');
+    });
+  });
+
+  // === 覆盖流水线：全量替换、备份历史保留、快照可回退 ===
+  test('阶段2：applyImport 覆盖——全量替换 + 备份历史保留 + 快照可回退', function () {
+    resetStore();
+    const oldSnap = { id: 'bk1', time: 222, label: '旧', text: 'PAYLOAD1' };
+    const current = st2([
+      pageModel.create([it2('OLD1', 'L1'), it2('OLD2', 'L2')], { key: 1, name: '旧桌面1' }),
+      pageModel.create([it2('OLD3', 'L3')], { key: 2, name: '旧桌面2' })
+    ], { backup: { snapshots: [oldSnap] } });
+    const incoming = st2([pageModel.create([it2('FRESH', 'LF')], { key: 9, name: '新桌面' })]);
+    const page = mkPage();
+    withWx({
+      showToast: function () {},
+      getFileSystemManager: function () { return { writeFileSync: function () {} }; }
+    }, function () {
+      const r = backupFeature.applyImport(page, current, 'overwrite', parsed(incoming));
+      assert.ok(r);
+      assert.strictEqual(page._state.pages.length, 1, '覆盖后只剩导入文件的桌面');
+      assert.strictEqual(itemsOf(page._state.pages[0])[0].name, 'FRESH');
+      const snaps = page._state.features.backup.snapshots;
+      assert.strictEqual(snaps.length, 2, '新快照 + 旧备份历史');
+      // 快照可回退：用新快照文本恢复，应回到操作前的两个桌面
+      const restored = storage.importState(snaps[0].text, null);
+      assert.strictEqual(restored.ok, true, '快照文本可被 importState 恢复');
+      assert.strictEqual(restored.state.pages.length, 2, '回退到操作前布局');
+    });
+  });
+
+  test('阶段2：applyImport 写图失败——不落盘、page._state 不变', function () {
+    resetStore();
+    const current = st2([pageModel.create([it2('A', 'LA')], { name: 'D1' })]);
+    const incoming = st2([pageModel.create([it2('B', 'LB', { icon: 'wxfile://usr/x.png' })], { name: 'D1' })]);
+    const page = mkPage();
+    page._state = current;
+    let modalShown = false;
+    withWx({
+      showToast: function () {},
+      showModal: function () { modalShown = true; },
+      getFileSystemManager: function () {
+        return { writeFileSync: function () { throw new Error('disk full'); } };
+      }
+    }, function () {
+      const r = backupFeature.applyImport(page, current, 'incremental', parsed(incoming, { 'wxfile://usr/x.png': 'B64' }));
+      assert.strictEqual(r, null, '写图失败返回 null');
+      assert.strictEqual(modalShown, true, '明确 modal 提示');
+      assert.strictEqual(page.reloaded, 0, '不 reload');
+      assert.strictEqual(page._state, current, 'page._state 未被污染');
+      assert.strictEqual(itemsOf(page._state.pages[0])[0].name, 'A', '操作前数据未变');
+    });
+  });
+
+  // === 模式选择（选中即导入，无二次确认）===
+  test('阶段2：selectMode 选中即回调、无二次确认弹窗；取消静默不回调', function () {
+    let modalShown = false;
+    withWx({
+      showActionSheet: function (o) { o.success({ tapIndex: 0 }); },
+      showModal: function () { modalShown = true; }
+    }, function () {
+      let mode = null;
+      backupFeature.selectMode(function (m) { mode = m; });
+      assert.strictEqual(mode, 'incremental');
+    });
+    withWx({
+      showActionSheet: function (o) { o.success({ tapIndex: 1 }); },
+      showModal: function () { modalShown = true; }
+    }, function () {
+      let mode = null;
+      backupFeature.selectMode(function (m) { mode = m; });
+      assert.strictEqual(mode, 'overwrite');
+    });
+    assert.strictEqual(modalShown, false, '两种模式均不再弹二次确认窗口');
+    let called = false;
+    withWx({ showActionSheet: function (o) { o.fail(); } }, function () {
+      backupFeature.selectMode(function () { called = true; });
+    });
+    assert.strictEqual(called, false, '取消模式选择不回调');
+  });
+
+  test('阶段2：pickAndReadFile 大文件超限明确提示、取消选文件静默', function () {
+    let cbCalled = false;
+    let modalTitle = null;
+    withWx({
+      chooseMessageFile: function (o) {
+        o.success({ tempFiles: [{ path: '/tmp/x.json', size: backupFeature.MAX_IMPORT_BYTES + 1 }] });
+      },
+      showModal: function (o) { modalTitle = o.title; }
+    }, function () {
+      backupFeature.pickAndReadFile(function () { cbCalled = true; });
+    });
+    assert.strictEqual(cbCalled, false, '超限不读');
+    assert.strictEqual(modalTitle, '文件过大');
+
+    // 取消：不提示、不回调
+    modalTitle = null;
+    withWx({ chooseMessageFile: function (o) { o.fail(); }, showModal: function (o) { modalTitle = o.title; } }, function () {
+      backupFeature.pickAndReadFile(function () { cbCalled = true; });
+    });
+    assert.strictEqual(cbCalled, false);
+    assert.strictEqual(modalTitle, null, '取消静默');
+  });
+
+  test('阶段2：doImport 全流程——选文件→读取→选择增量→直接落盘（无二次确认）', function () {
+    resetStore();
+    const current = st2([pageModel.create([it2('A', 'LA')], { name: 'D1' })]);
+    // 真实导出文件带当前出厂签名（migrator 不会当首次安装补图标）
+    const m = require('../src/model/manifest.js');
+    const incoming = st2([pageModel.create([it2('A', 'LA'), it2('B', 'LB')], { name: 'D1' })], {
+      'desktop-init': { signature: m.load().signature, appliedIds: [], lastInitAt: 1 }
+    });
+    const exportText = backupFeature.buildExportText(incoming);
+    const page = mkPage();
+    page._state = current; // 真实场景 page._state 已由 onLoad 加载
+    let confirmModalShown = false;
+    withWx({
+      chooseMessageFile: function (o) { o.success({ tempFiles: [{ path: '/tmp/x.json', size: 200 }] }); },
+      showActionSheet: function (o) { o.success({ tapIndex: 0 }); },
+      showModal: function (o) {
+        if (o.confirmText === '导入') { confirmModalShown = true; o.success({ confirm: true }); }
+      },
+      showToast: function () {},
+      getFileSystemManager: function () {
+        return {
+          readFile: function (o) { o.success({ data: exportText }); },
+          writeFileSync: function () {}
+        };
+      }
+    }, function () {
+      backupFeature.doImport(page);
+      assert.strictEqual(confirmModalShown, false, '选中模式后直接导入，不再弹二次确认');
+      assert.strictEqual(page.reloaded, 1, '全流程落盘并 reload');
+      const names2 = itemsOf(page._state.pages[0]).map(function (x) { return x.name; });
+      assert.strictEqual(names2.filter(function (x) { return x === 'A'; }).length, 1, 'A 只出现一次（判重命中）');
+      assert.strictEqual(names2.filter(function (x) { return x === 'B'; }).length, 1, '新增 B 落盘一次');
+    });
+  });
+
+  // === 导出命名：时间戳默认名 + 自定义名弹层 ===
+  function exportPage(name) {
+    return {
+      data: { exportPanel: true, exportName: name },
+      _state: st2([pageModel.create([it2('A', 'LA')], { name: 'D1' })]),
+      setData: function (o) { Object.assign(this.data, o); }
+    };
+  }
+
+  test('导出命名：默认名格式 wedeskbackup-YYMMDDhhmmss（本地时间）', function () {
+    const ts = new Date(2026, 11, 5, 19, 10, 23).getTime();
+    assert.strictEqual(backupFeature.defaultExportName(ts), 'wedeskbackup-261205191023');
+    assert.ok(/^wedeskbackup-\d{12}$/.test(backupFeature.defaultExportName()));
+  });
+
+  test('导出命名：自定义名补 .json / 过滤非法字符 / 空名回退默认 / 过长截断', function () {
+    const ts = new Date(2026, 11, 5, 19, 10, 23).getTime();
+    assert.strictEqual(backupFeature.normalizeExportName('我的备份.json', ts), '我的备份');
+    assert.strictEqual(backupFeature.normalizeExportName('a/b:c*d?e"f<g>h|i', ts), 'abcdefghi');
+    assert.strictEqual(backupFeature.normalizeExportName('   ', ts), 'wedeskbackup-261205191023');
+    assert.strictEqual(backupFeature.normalizeExportName(null, ts), 'wedeskbackup-261205191023');
+    assert.strictEqual(backupFeature.normalizeExportName('x'.repeat(80), ts).length, 60);
+  });
+
+  test('导出命名：点导出先滑出菜单并预填默认名，取消只收起不写文件', function () {
+    const page = { data: { exportPanel: false, exportName: '' }, setData: function (o) { Object.assign(this.data, o); } };
+    let shared = 0;
+    withWx({ shareFileMessage: function () { shared++; } }, function () {
+      featureRegistry.getAction('backup', 'exportLayout').run(page);
+      assert.strictEqual(page.data.exportPanel, true);
+      assert.ok(/^wedeskbackup-\d{12}$/.test(page.data.exportName));
+      featureRegistry.getAction('backup', 'exportCancel').run(page);
+      assert.strictEqual(page.data.exportPanel, false);
+      assert.strictEqual(shared, 0, '取消不转发文件');
+    });
+  });
+
+  test('导出命名：键盘完成只收键盘并提示点确认，不写文件不转发', function () {
+    const page = exportPage('我的布局');
+    let shared = 0;
+    let written = 0;
+    let hidden = 0;
+    let toast = null;
+    withWx({
+      env: { USER_DATA_PATH: '/usr' },
+      hideKeyboard: function () { hidden++; },
+      shareFileMessage: function () { shared++; },
+      showToast: function (o) { toast = o; },
+      getFileSystemManager: function () { return { writeFileSync: function () { written++; } }; }
+    }, function () {
+      featureRegistry.getAction('backup', 'exportDone').run(page);
+    });
+    assert.strictEqual(hidden, 1, '收起键盘');
+    assert.ok(toast && toast.title === '请点「确认」导出', '提示用户点面板确认');
+    assert.strictEqual(shared, 0, '键盘完成不转发文件（无 tap 点击态）');
+    assert.strictEqual(written, 0, '键盘完成不写文件');
+    assert.strictEqual(page.data.exportPanel, true, '面板保持打开，方便点确认');
+    assert.strictEqual(page.data.exportName, '我的布局', '已输入的文件名保留');
+  });
+
+  test('导出命名：确认用自定义名写文件并转发，扩展名只补一次', function () {
+    const page = exportPage('我的布局.json');
+    let written = null;
+    let shared = null;
+    withWx({
+      env: { USER_DATA_PATH: '/usr' },
+      shareFileMessage: function (o) { shared = o; o.success(); },
+      showToast: function () {},
+      getFileSystemManager: function () {
+        return { writeFileSync: function (p, text) { written = { path: p, text: text }; } };
+      }
+    }, function () {
+      featureRegistry.getAction('backup', 'exportConfirm').run(page);
+    });
+    assert.strictEqual(page.data.exportPanel, false, '确认后收起滑出菜单');
+    assert.ok(written && written.path.indexOf('/usr/我的布局.json') > -1, '写入自定义文件名');
+    assert.strictEqual(shared.fileName, '我的布局.json', '转发文件名只带一个 .json');
+    assert.strictEqual(JSON.parse(written.text).version, 4);
+  });
+
+  test('导出命名：空名确认回退时间戳文件名，非法字符被过滤', function () {
+    const page = exportPage('   ');
+    let shared = null;
+    withWx({
+      env: { USER_DATA_PATH: '/usr' },
+      shareFileMessage: function (o) { shared = o; },
+      showToast: function () {},
+      getFileSystemManager: function () { return { writeFileSync: function () {} }; }
+    }, function () {
+      backupFeature.confirmExport(page);
+    });
+    assert.ok(/^wedeskbackup-\d{12}\.json$/.test(shared.fileName));
+
+    const dirty = exportPage('a/b:c');
+    withWx({
+      env: { USER_DATA_PATH: '/usr' },
+      shareFileMessage: function (o) { shared = o; },
+      showToast: function () {},
+      getFileSystemManager: function () { return { writeFileSync: function () {} }; }
+    }, function () {
+      backupFeature.confirmExport(dirty);
+    });
+    assert.strictEqual(shared.fileName, 'abc.json');
+  });
+
+  // === UI 接线静态断言 ===
+  test('阶段2：importLayout action 注册为 hidden，getActions 不渲染', function () {
+    const action = featureRegistry.getAction('backup', 'importLayout');
+    assert.ok(action, 'hidden action 可被内部按 id 取到');
+    assert.strictEqual(action.hidden, true);
+    const rendered = featureRegistry.getActions().filter(function (a) { return a.id === 'importLayout'; });
+    assert.strictEqual(rendered.length, 0, 'hidden 不占 chip 位');
+  });
+
+  test('阶段2：WXML 导入 chip + index.js onImportLayout 接线就位', function () {
+    const wxml = fs.readFileSync('src/pages/index/index.wxml', 'utf8');
+    const js = fs.readFileSync('src/pages/index/index.js', 'utf8');
+    assert.ok(/catchtap="onImportLayout"/.test(wxml), 'WXML 有 onImportLayout');
+    assert.ok(/catchtap="onExportLayout"/.test(wxml), 'WXML 保留 onExportLayout');
+    assert.ok(/onImportLayout\(\)/.test(js), 'index.js 定义 onImportLayout');
+    assert.ok(/getAction\('backup', 'importLayout'\)/.test(js), '按 id 取 hidden action');
+  });
+
+  test('导出命名：复用通用底部滑出面板组件 + confirm/cancel/done hidden action', function () {
+    const wxml = fs.readFileSync('src/pages/index/index.wxml', 'utf8');
+    const js = fs.readFileSync('src/pages/index/index.js', 'utf8');
+    const wxss = fs.readFileSync('src/pages/index/index.wxss', 'utf8');
+    const pageJson = JSON.parse(fs.readFileSync('src/pages/index/index.json', 'utf8'));
+    const compJson = JSON.parse(fs.readFileSync('src/components/bottom-sheet/index.json', 'utf8'));
+    const compWxml = fs.readFileSync('src/components/bottom-sheet/index.wxml', 'utf8');
+    const compWxss = fs.readFileSync('src/components/bottom-sheet/index.wxss', 'utf8');
+    const compJs = fs.readFileSync('src/components/bottom-sheet/index.js', 'utf8');
+
+    assert.strictEqual(compJson.component, true, '组件声明');
+    assert.strictEqual(pageJson.usingComponents['bottom-sheet'], '/components/bottom-sheet/index', '页面注册组件');
+    assert.ok(/<bottom-sheet show="{{exportPanel}}" theme="{{theme}}" bind:close="onExportCancel">/.test(wxml), '导出面板复用组件');
+    assert.strictEqual(wxml.indexOf('export-sheet-mask'), -1, '页面不再写外壳遮罩');
+    const exportSheet = wxml.slice(wxml.indexOf('<bottom-sheet'));
+    assert.ok(/class="export-sheet-input"[^>]*value="{{exportName}}"/.test(exportSheet), '输入框预填默认名');
+    assert.ok(/bindconfirm="onExportDone"/.test(exportSheet) && /bindconfirm="onExportConfirm"/.test(exportSheet) === false,
+      '键盘完成走收键盘，不再触发导出');
+    assert.ok(exportSheet.indexOf('>文件名：</text>') > -1 &&
+      exportSheet.indexOf('>文件名：</text>') < exportSheet.indexOf('class="export-sheet-input"'), '文件名标签在输入框前');
+    const actions = exportSheet.slice(exportSheet.indexOf('class="export-sheet-actions"'));
+    assert.ok(actions.indexOf('class="export-sheet-cancel"') > -1 &&
+      actions.indexOf('class="export-sheet-cancel"') < actions.indexOf('class="export-sheet-item"'), '按钮横向排列，左取消右确认');
+    assert.ok(/class="export-sheet-item"[^>]*catchtap="onExportConfirm">确认/.test(exportSheet) &&
+      /class="export-sheet-cancel"[^>]*catchtap="onExportCancel">取消/.test(exportSheet), '确认/取消按钮就位');
+
+    assert.ok(compWxml.indexOf('<slot />') > -1, '组件提供内容插槽');
+    assert.strictEqual(compWxml.indexOf('wx:if'), -1, '组件不用 wx:if 销毁节点，保证退出动画');
+    assert.ok(compWxml.indexOf("{{show ? 'sheet-show' : 'sheet-hide'}}") > -1, 'show 控制进出场');
+    assert.ok(compWxss.indexOf('transform: translateY(100%)') > -1 &&
+      compWxss.indexOf('transform: translateY(0)') > -1 &&
+      compWxss.indexOf('border-radius: 24rpx 24rpx 0 0') > -1 &&
+      compWxss.indexOf('padding-bottom: env(safe-area-inset-bottom)') > -1, '组件外壳含真实滑出动画与上圆角贴底');
+    assert.ok(compJs.indexOf("triggerEvent('close')") > -1, '点遮罩向页面回传 close');
+
+    assert.strictEqual(wxss.indexOf('.export-sheet-mask'), -1, '页面 wxss 不再有外壳遮罩');
+    assert.strictEqual(wxss.indexOf('.export-sheet {'), -1, '页面 wxss 不再有外壳面板');
+    assert.ok(wxss.indexOf('.export-sheet-label') > -1 && wxss.indexOf('.export-sheet-actions') > -1 &&
+      wxss.indexOf('.export-sheet-gap') === -1, 'slot 内容样式留在页面');
+    assert.ok(/onExportNameInput\(e\)/.test(js) && /getAction\('backup', 'exportConfirm'\)/.test(js) &&
+      /onExportDone\(\)/.test(js) && /getAction\('backup', 'exportDone'\)/.test(js), '页面薄接线含键盘完成');
+    ['exportConfirm', 'exportCancel', 'exportDone'].forEach(function (id) {
+      const action = featureRegistry.getAction('backup', id);
+      assert.ok(action && action.hidden === true, id + ' 是 hidden action');
+      assert.strictEqual(featureRegistry.getActions().filter(function (a) { return a.id === id; }).length, 0);
+    });
+  });
+}
+
+test('删除确认：文案为「图标名」，用直角引号包住，空名有回退', function () {
+  const oldPage = global.Page;
+  const oldGetApp = global.getApp;
+  let cfg = null;
+  global.Page = function (c) { cfg = c; };
+  global.getApp = function () { return { globalData: {} }; };
+  try {
+    const indexPath = require.resolve('../src/pages/index/index.js');
+    delete require.cache[indexPath];
+    require(indexPath);
+  } finally {
+    global.Page = oldPage;
+    global.getApp = oldGetApp;
+  }
+  assert.ok(cfg && typeof cfg.confirmDelete === 'function', '捕获到首页 Page 配置');
+
+  const oldModal = global.wx.showModal;
+  let seen = null;
+  global.wx.showModal = function (o) { seen = o; };
+  try {
+    cfg.confirmDelete.call({}, '天气', function () {});
+    assert.strictEqual(seen.content, '确认删除「天气」吗？', '图标名用直角引号包住');
+    cfg.confirmDelete.call({}, '', function () {});
+    assert.strictEqual(seen.content, '确认删除「该图标」吗？', '空名回退，不出现空引号');
+  } finally {
+    global.wx.showModal = oldModal;
+  }
+});
 
 console.log('\n汇总: PASS=' + passed + '  SKIP=' + skipped + '  FAIL=' + failed);

@@ -44,6 +44,14 @@ const HANDLERS = {
     },
     // 阶段二字段区仍用现有写死控件，fields 先留元数据供阶段四扩展
     fields: [],
+    // 跨机导入判重键（唯一识别同一目标）：小程序只看短链，trim 后严格相等。
+    // 带 kind 前缀避免与文章 url / 其他类型的值碰巧相同而误命中。
+    importKey: function (item) {
+      const flat = typeof item.link === 'string' ? item.link.trim() : '';
+      const deep = item.data && typeof item.data.link === 'string' ? item.data.link.trim() : '';
+      const link = flat || deep;
+      return link ? 'miniapp:' + link : null;
+    },
     // 阶段五：出厂配置的 kind 规则。manifest.js 只读此声明，不再硬编码 kind 分支。
     // 错误文案放在 handler 内，逐字保留 manifest.js 原文案（等价重构红线）。
     manifestRule: {
@@ -95,6 +103,16 @@ const HANDLERS = {
     },
     validate: function () { return { ok: true }; },
     fields: [],
+    // 跨机判重键：只用出厂固化 GUID（item.importId），不用本机 item.id。
+    // 兜底按注册表 id 取固化值（兼容老数据导出时未写 importId 的情况），仍非本机 id。
+    importKey: function (item) {
+      let id = typeof item.importId === 'string' ? item.importId.trim() : '';
+      if (!id) {
+        const def = systemFeatures.get(item.id);
+        id = def && typeof def.importId === 'string' ? def.importId : '';
+      }
+      return id ? 'system:' + id : null;
+    },
     manifestRule: {
       allow: true,
       inFolder: false, // 系统功能不能放进文件夹（通用层按此拦截，文案逐字保留）
@@ -134,6 +152,8 @@ const HANDLERS = {
     },
     validate: function () { return { ok: true }; },
     fields: [],
+    // 文件夹不参与图标判重：它只是落位容器，定位按「桌面 → 文件夹名」（见 3.3）。
+    importKey: function () { return null; },
     manifestRule: {
       allow: true,
       inFolder: true, // 文件夹允许作为子项、可嵌套（与现状一致）
@@ -201,6 +221,13 @@ const HANDLERS = {
         '3 · 回到这里点「粘贴」，再点「完成」保存。'
       ]
     }],
+    // 跨机判重键：文章只看 url，扁平字段优先、data.url 兜底（与 activate 同源）。
+    importKey: function (item) {
+      const flat = typeof item.url === 'string' ? item.url.trim() : '';
+      const deep = item.data && typeof item.data.url === 'string' ? item.data.url.trim() : '';
+      const url = flat || deep;
+      return url ? 'article:' + url : null;
+    },
     manifestRule: {
       allow: true,
       inFolder: true,
@@ -273,6 +300,8 @@ const HANDLERS = {
     },
     validate: function () { return { ok: true }; },
     fields: [],
+    // 架构扩展占位 / 未知类型：无比对键，导入时跳过不追加。
+    importKey: function () { return null; },
     manifestRule: { allow: false },
     activate: function (item, ctx) {
       wx.showModal({
@@ -301,6 +330,7 @@ const HANDLERS = {
     },
     validate: function () { return { ok: false, error: '未知图标类型' }; },
     fields: [],
+    importKey: function () { return null; },
     manifestRule: { allow: false },
     activate: function (item, ctx) {
       wx.showModal({

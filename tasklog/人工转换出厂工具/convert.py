@@ -9,8 +9,8 @@
 用法（一行命令）：
     cd /Users/Richard/Projects/miniprogram-manager && python3 tasklog/人工转换出厂工具/convert.py
 
-把导出文件 desktop-layout-backup.json 放到本脚本同目录即可；也可显式传路径：
-    python3 tasklog/人工转换出厂工具/convert.py /path/to/desktop-layout-backup.json
+把导出文件 wedeskbackup-YYMMDDhhmmss.json 放到本脚本同目录即可；也可显式传路径：
+    python3 tasklog/人工转换出厂工具/convert.py /path/to/wedeskbackup-261205194643.json
 
 预览模式（只生成报告，不写入真实配置）：加 --dry-run。
 写入前自动备份原配置到本目录 backups/；任何校验失败都会自动回滚。
@@ -31,7 +31,8 @@ ROOT = HERE.parent.parent
 TARGET = ROOT / "src" / "config" / "desktop.init.js"
 ASSET_DIR = ROOT / "src" / "assets" / "icons"
 BACKUP_DIR = HERE / "backups"
-EXPORT_NAME = "desktop-layout-backup.json"
+EXPORT_GLOBS = ("wedeskbackup-*.json", "wedesk-backup-*.json")
+LEGACY_NAME = "desktop-layout-backup.json"
 FAKE_APPID = re.compile(r"^wx0{15}[0-9a-fA-F]$")
 TAG_RE = re.compile(r"<(/?)([a-zA-Z][\w-]*)([^>]*?)(/?)>")
 
@@ -56,16 +57,23 @@ def find_export(explicit):
         if not p.is_file():
             raise SystemExit("找不到导出文件：" + str(p))
         return p
-    exact = HERE / EXPORT_NAME
-    if exact.is_file():
-        return exact
-    candidates = sorted(HERE.glob("*.json"))
-    if len(candidates) == 1:
-        return candidates[0]
+    # 新命名按修改时间取最新一份；兼容上一版带连字符的命名与单个任意 JSON
+    candidates = []
+    for pattern in EXPORT_GLOBS:
+        candidates.extend(HERE.glob(pattern))
+    candidates = sorted(set(candidates), key=lambda p: p.stat().st_mtime, reverse=True)
     if candidates:
+        return candidates[0]
+    legacy = HERE / LEGACY_NAME
+    if legacy.is_file():
+        return legacy
+    singles = sorted(HERE.glob("*.json"))
+    if len(singles) == 1:
+        return singles[0]
+    if singles:
         raise SystemExit("本目录有多个 JSON，请明确传入要转换的文件：\n  " +
-                         "\n  ".join(str(p) for p in candidates))
-    raise SystemExit("请先把导出的 desktop-layout-backup.json 放到目录：\n  " + str(HERE))
+                         "\n  ".join(str(p) for p in singles))
+    raise SystemExit("请先把导出的 wedeskbackup-YYMMDDhhmmss.json 放到目录：\n  " + str(HERE))
 
 
 def is_fake(appid):

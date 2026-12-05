@@ -265,7 +265,7 @@ doc/系统重构/
 - [ ] 新建文件，实现 Feature 契约：`actions` 提供「导出配置」「导入配置」两个入口
 - [ ] `exportState()`：JSON 含 `{ app:'miniprogram-manager', version, exportedAt, state }`；**直接序列化整个 state（含 `features`），不列举字段**
 - [ ] `importState(text)`：解析 → 结构校验 → migrator → 落盘；错误返回明确文案且不改现有数据
-- [ ] **导入前必须二次确认**：弹窗显示「将替换当前 N 个图标、M 个 Dock 图标及全部设置」，用户取消则不动数据
+- [ ] ~~**导入前必须二次确认**：弹窗显示「将替换当前 N 个图标、M 个 Dock 图标及全部设置」，用户取消则不动数据~~ **已作废（2026-12-05 20:55 用户拍板）**：导入改为选中「增量 / 覆盖」即直接执行，不再二次确认；操作前自动留快照可回退。见 `TODO-微信文件导入.md` 3.5 / 第 6 节
 - [ ] 剪贴板：`wx.getClipboardData` 失败或需授权时，提供「手动粘贴 JSON」输入框兜底；导出 JSON 超过 100KB 时提示分批或不导出并报错，不静默截断
 - [ ] 注册到 `registry/features.js`；阶段一在设置面板加一个由 `actions` 数组驱动的渲染区（`wx:for` 按钮），阶段二再统一进 Feature 化面板
 

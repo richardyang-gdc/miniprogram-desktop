@@ -214,6 +214,9 @@ Page({
     // 程序坞是否显示应用名称（默认不显示，存 state.settings.dockShowName）
     dockShowName: false,
     themePanel: false,
+    // 导出文件名：点「导出」后复用通用底部滑出面板，默认 wedeskbackup-YYMMDDhhmmss
+    exportPanel: false,
+    exportName: '',
     // 内置功能操作入口（由 Feature actions 驱动，onLoad 时填充）
     featureActions: [],
     // 主题选项行（由 Feature settingsRows 驱动，type=choice 且 group=theme）
@@ -847,9 +850,10 @@ Page({
   },
 
   confirmDelete(name, onConfirm) {
+    const label = name || '该图标';
     wx.showModal({
       title: '删除',
-      content: '确定删除该小程序图标吗？',
+      content: '确认删除「' + label + '」吗？',
       confirmText: '删除',
       confirmColor: '#C0695B',
       success(res) {
@@ -1460,6 +1464,30 @@ Page({
   // 设置面板最后一行「导出」：按 id 取隐藏 action，不占用备份恢复行的 chip 位
   onExportLayout() {
     const action = features.getAction('backup', 'exportLayout');
+    if (action && typeof action.run === 'function') action.run(this);
+  },
+
+  // 导出文件名滑出菜单：输入只更新页面数据，确认/取消仍走注册表 hidden action
+  onExportNameInput(e) {
+    this.setData({ exportName: e.detail.value });
+  },
+  onExportConfirm() {
+    const action = features.getAction('backup', 'exportConfirm');
+    if (action && typeof action.run === 'function') action.run(this);
+  },
+  onExportCancel() {
+    const action = features.getAction('backup', 'exportCancel');
+    if (action && typeof action.run === 'function') action.run(this);
+  },
+  // 键盘「完成」：微信要求 tap 点击态才能转发，这里只收键盘 + 提示点面板确认
+  onExportDone() {
+    const action = features.getAction('backup', 'exportDone');
+    if (action && typeof action.run === 'function') action.run(this);
+  },
+
+  // 设置面板「导入」：与导出同行的隐藏 action，按 id 取，不占备份恢复行 chip 位
+  onImportLayout() {
+    const action = features.getAction('backup', 'importLayout');
     if (action && typeof action.run === 'function') action.run(this);
   },
 

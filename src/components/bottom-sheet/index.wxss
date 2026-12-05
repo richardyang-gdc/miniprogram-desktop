@@ -1,0 +1,57 @@
+.sheet-root {
+  position: fixed;
+  top: 0;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  z-index: 120;
+  display: flex;
+  align-items: flex-end;
+}
+
+.sheet-mask {
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  background: rgba(0, 0, 0, 0.46);
+  backdrop-filter: blur(12rpx);
+  -webkit-backdrop-filter: blur(12rpx);
+  opacity: 0;
+  transition: opacity 0.3s ease;
+}
+
+.sheet-panel {
+  position: relative;
+  width: 100%;
+  box-sizing: border-box;
+  padding-bottom: env(safe-area-inset-bottom);
+  background: rgba(44, 44, 48, 0.98);
+  border-radius: 24rpx 24rpx 0 0;
+  transform: translateY(100%);
+  transition: transform 0.3s ease;
+  overflow: hidden;
+}
+
+.sheet-show .sheet-mask {
+  opacity: 1;
+}
+
+.sheet-show .sheet-panel {
+  transform: translateY(0);
+}
+
+.sheet-hide {
+  visibility: hidden;
+  pointer-events: none;
+  transition: visibility 0s linear 0.3s;
+}
+
+.sheet-light .sheet-mask {
+  background: rgba(0, 0, 0, 0.35);
+}
+
+.sheet-light .sheet-panel {
+  background: rgba(250, 250, 252, 0.98);
+}

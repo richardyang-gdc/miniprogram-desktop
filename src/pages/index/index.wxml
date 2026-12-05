@@ -590,6 +590,28 @@
     </view>
   </view>
 
+  <!-- 导出文件名：复用通用底部滑出面板，内部只放业务控件 -->
+  <bottom-sheet show="{{exportPanel}}" theme="{{theme}}" bind:close="onExportCancel">
+    <view class="export-sheet-input-row">
+      <text class="export-sheet-label">文件名：</text>
+      <input
+        class="export-sheet-input"
+        value="{{exportName}}"
+        placeholder="自动补 .json"
+        placeholder-class="export-sheet-input-ph"
+        maxlength="60"
+        confirm-type="done"
+        bindinput="onExportNameInput"
+        bindconfirm="onExportDone"
+        catchtap="noop"
+      />
+    </view>
+    <view class="export-sheet-actions">
+      <view class="export-sheet-cancel" hover-class="export-sheet-item-hover" catchtap="onExportCancel">取消</view>
+      <view class="export-sheet-item" hover-class="export-sheet-item-hover" catchtap="onExportConfirm">确认</view>
+    </view>
+  </bottom-sheet>
+
   <!-- 设置面板：主题与备份均为数据驱动，新增主题/功能无需改 WXML；横向自动换行 -->
   <view class="folder-mask overlay {{themePanel ? 'overlay-show' : 'overlay-hide'}}" bindtap="closeThemePanel">
     <view wx:if="{{themePanel}}" class="setting-panel theme-panel" catchtap="noop">
@@ -637,10 +659,13 @@
         </view>
       </view>
       <view class="setting-row">
-        <text class="setting-row-label">导出布局：</text>
+        <text class="setting-row-label">布局互传：</text>
         <view class="setting-options">
           <view class="setting-chip" hover-class="setting-chip-hover" catchtap="onExportLayout">
             <text class="setting-chip-name">导出</text>
+          </view>
+          <view class="setting-chip" hover-class="setting-chip-hover" catchtap="onImportLayout">
+            <text class="setting-chip-name">导入</text>
           </view>
         </view>
       </view>
