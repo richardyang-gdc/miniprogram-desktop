@@ -10,9 +10,6 @@
     "backgroundColorBottom": "#0E0F13",
     "backgroundTextStyle": "light"
   },
-  "navigateToMiniProgramAppIdList": [
-    "wx32431e4d2e38cc7b"
-  ],
   "style": "v2",
   "sitemapLocation": "sitemap.json"
 }

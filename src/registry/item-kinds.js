@@ -55,13 +55,11 @@ const HANDLERS = {
       },
       normalize: function (it, h) {
         const link = typeof it.link === 'string' ? it.link.trim() : '';
-        const appid = typeof it.appid === 'string' ? it.appid.trim() : '';
-        if (!link && !appid) return h.fail('icons[' + h.index + '] 小程序图标必须有 link 或 appid');
+        if (!link) return h.fail('icons[' + h.index + '] 小程序图标必须有 link');
         const invisible = h.requireVisible();
         if (invisible) return invisible;
         return {
           link: link,
-          appid: appid,
           icon: typeof it.icon === 'string' ? it.icon : '',
           glyph: typeof it.glyph === 'string' ? it.glyph : '应',
           from: typeof it.from === 'string' ? it.from : '#A9C6B4',
@@ -108,7 +106,7 @@ const HANDLERS = {
         if (h.id === 'settings' && h.placement.type === 'hidden') {
           return h.fail('settings 不允许隐藏（设置面板唯一入口）');
         }
-        return { link: '', appid: '' };
+        return { link: '' };
       }
     },
     activate: function (item, ctx) {

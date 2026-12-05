@@ -4,7 +4,7 @@
  * 权威结构：{ id, name, kind, icon, style:{glyph,from,to}, data:{...} }
  *
  * 关键约束（红线：不改交互语义 / WXML 图标渲染零改动）：
- * - 现有扁平字段（type/children/link/appid/demo/system/glyph/from/to）作为「镜像字段」
+ * - 现有扁平字段（type/children/link/demo/system/glyph/from/to）作为「镜像字段」
  *   与权威结构共存于同一对象，由 sync() 保持两者一致。
  * - 因此现有数百处读写扁平字段的代码与 WXML 绑定无需改动；
  *   新增逻辑统一用 item.kind 判定，新类型只需在 item-kinds 注册。
@@ -13,6 +13,7 @@
 
 const kinds = require('../registry/item-kinds.js');
 const systemFeatures = require('../registry/system-features.js');
+const idUtil = require('../utils/id.js');
 
 function isObject(v) {
   return !!v && typeof v === 'object' && !Array.isArray(v);
@@ -55,7 +56,7 @@ function fromLegacy(item) {
     if (Object.prototype.hasOwnProperty.call(result, k)) style[k] = result[k];
   });
   const data = {};
-  ['link', 'appid', 'demo'].forEach(function (k) {
+  ['link', 'demo'].forEach(function (k) {
     if (Object.prototype.hasOwnProperty.call(result, k)) data[k] = result[k];
   });
   extraKeys(kind).forEach(function (k) {
@@ -92,7 +93,7 @@ function sync(item) {
   ['glyph', 'from', 'to'].forEach(function (k) {
     if (!has(style, k) && has(item, k)) style[k] = item[k];
   });
-  ['link', 'appid', 'demo'].forEach(function (k) {
+  ['link', 'demo'].forEach(function (k) {
     if (!has(data, k) && has(item, k)) data[k] = item[k];
   });
   const extras = extraKeys(kind);
@@ -111,7 +112,7 @@ function sync(item) {
   ['glyph', 'from', 'to'].forEach(function (k) {
     if (has(style, k)) item[k] = style[k];
   });
-  ['link', 'appid', 'demo'].forEach(function (k) {
+  ['link', 'demo'].forEach(function (k) {
     if (has(data, k)) item[k] = data[k];
   });
   extras.forEach(function (k) {
@@ -186,7 +187,7 @@ function create(kind, overrides) {
   // 必须显式带 kind：否则 fromLegacy 会按旧扁平字段推断成 miniapp，
   // 导致新类型的扩展字段进不了权威 data。
   const item = Object.assign({}, base, overrides || {}, { kind: handler.id });
-  if (!item.id) item.id = 'app_' + Date.now();
+  if (!item.id) item.id = idUtil.makeItemId('app');
   return sync(fromLegacy(item));
 }
 

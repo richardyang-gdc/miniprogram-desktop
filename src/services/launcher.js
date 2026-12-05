@@ -7,8 +7,9 @@
  * - 置位/解锁跳转闸门（交 jump-gate，经管线统一调用）
  * - require item-kinds（避免循环依赖）
  *
- * 行为保持逐字不变：短链优先、AppID 兜底、无链接弹配置提示、cancel 静默、
+ * 行为：短链跳转、无链接弹配置提示、cancel 静默、
  * TAP gesture 被拒清去重标记、真实失败仍弹窗。
+ * 技术债清理（2026-12-05）：删除 AppID 兜底分支——用户只粘贴短链，appid 已不存在。
  */
 
 /**
@@ -22,14 +23,8 @@ function launchMiniProgram(item, io) {
   const i = io || {};
   const name = item.name || '该小程序';
   const link = (item.link || '').trim();
-  const appid = (item.appid || '').trim();
 
-  const params = {};
-  if (link && !/^wx[0-9a-f]{16}$/i.test(link)) {
-    params.shortLink = link;
-  } else if (appid || link) {
-    params.appId = appid || link;
-  } else {
+  if (!link) {
     wx.showModal({
       title: '未配置小程序链接：' + name,
       content: '编辑模式下点该图标，在「小程序链接」里粘贴从目标小程序右上角「···」→「复制链接」得到的链接，保存后即可点击跳转。',
@@ -37,6 +32,7 @@ function launchMiniProgram(item, io) {
     });
     return { action: 'invalid' };
   }
+  const params = { shortLink: link };
 
   wx.navigateToMiniProgram(Object.assign({
     success: function () {
@@ -55,9 +51,7 @@ function launchMiniProgram(item, io) {
       }
       wx.showModal({
         title: '打开失败：' + name,
-        content: params.shortLink
-          ? '请确认链接有效且微信版本支持。' + msg
-          : '若使用 AppID，需先加入 app.json 的跳转白名单；也可改用「复制链接」方式，无需白名单。' + msg,
+        content: '请确认链接有效且微信版本支持。' + msg,
         showCancel: false
       });
     }

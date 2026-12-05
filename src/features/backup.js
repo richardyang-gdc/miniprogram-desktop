@@ -180,7 +180,7 @@ function readCustomIcons(state) {
 /**
  * 导出完整桌面为本地文件（纯函数部分，便于测试）。
  * 与快照同规则：排除 features.backup 自身，避免备份快照互相嵌套导致文件膨胀；
- * 桌面名称、页 key、Dock、文件夹 children、图标 link/appid/style 全部原样保留。
+ * 桌面名称、页 key、Dock、文件夹 children、图标 link/style/id 全部原样保留。
  * assets（可选）：{ wxfile路径: base64 }，写入顶层 customIcons，供人工转换工具还原为项目内图标。
  * 旧版 importState 只读取 payload.state，会自然忽略 customIcons，完全兼容。
  */

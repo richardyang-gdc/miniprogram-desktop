@@ -1060,7 +1060,7 @@ test('R1 出厂配置：非法配置逐项被拦截（零副作用前提）', fu
     ['settings 不允许隐藏', function (c) {
       c.icons.push({ id: 'settings', kind: 'system', name: '设置', visible: false });
     }],
-    ['miniapp 必须有 link 或 appid', function (c) {
+    ['miniapp 必须有 link', function (c) {
       delete c.icons[0].link;
     }],
     ['禁止 demo 字段', function (c) {
@@ -1586,14 +1586,10 @@ test('R2 清理：migrator 与页面不再引用已删除的占位/升级符号'
   });
 });
 
-test('R2 清理：app.json 只保留配置里真实使用的兜底 AppID', function () {
+test('技术债清理：app.json 跳转白名单已删除（只走短链）', function () {
   const cfg = require('../src/app.json');
   const list = cfg.navigateToMiniProgramAppIdList || [];
-  assert.ok(list.length > 0, '白名单不应为空');
-  list.forEach(function (id) {
-    assert.ok(!/^wx0{8,}/.test(id), '不应保留占位 AppID: ' + id);
-  });
-  assert.ok(list.indexOf('wx32431e4d2e38cc7b') > -1, '配置里 music 的真实兜底 AppID 应保留');
+  assert.strictEqual(list.length, 0, '白名单应为空——appid 兼容分支已清理');
 });
 
 test('R2 首次安装：无旧 key 时仍按出厂配置铺桌面，且无占位图标', function () {
@@ -1701,14 +1697,14 @@ test('R2.5 数据层清理：顶层 / 文件夹 / Dock 的占位图标被删，�
   assert.ok(s.features['placeholder-cleanup'].removed.indexOf('read') > -1);
 });
 
-test('R2.5 清理保护：改名 / 真实短链 / 真实 AppID / 系统图标 / 非清单 id 一律保留', function () {
+test('R2.5 清理保护：改名 / 真实短链 / 系统图标 / 非清单 id 一律保留', function () {
   const keep = [
-    { id: 'read', name: '我改过名', appid: 'wx0000000000000001', demo: true },
+    { id: 'read', name: '我改过名', demo: true },
     { id: 'video', name: '腾讯视频', link: '#小程序://真链接/x', demo: false },
-    { id: 'calendar', name: '日历', appid: 'wx32431e4d2e38cc7b', demo: false },
+    { id: 'calendar', name: '日历', link: '#小程序://日历/x', demo: false },
     { id: 'settings', name: '设置', system: true },
     { id: 'timer', name: '极简定时', system: true },
-    { id: 'other', name: '计算器', appid: 'wx0000000000000007', demo: true },
+    { id: 'other', name: '计算器', demo: true },
     { id: 'f', type: 'folder', name: '便签', children: [] }
   ];
   keep.forEach(function (it) {
@@ -2666,7 +2662,7 @@ test('阶段5：错误文案逐字不变（与重构前基线一致）', functio
   assert.strictEqual(errOf(function (c) { c.icons[0].kind = 'widget'; }),
     'icons[0].kind 仅支持 miniapp / system / article / folder');
   assert.strictEqual(errOf(function (c) { delete c.icons[0].link; }),
-    'icons[0] 小程序图标必须有 link 或 appid');
+    'icons[0] 小程序图标必须有 link');
   assert.strictEqual(errOf(hidden('miniapp', { link: '#小程序://x' })),
     'icons[0] 小程序图标不支持 visible:false（不发布请直接删掉该行）');
   assert.strictEqual(errOf(function (c) { c.icons[0].kind = 'article'; }),
@@ -2685,11 +2681,12 @@ test('阶段5：错误文案逐字不变（与重构前基线一致）', functio
     'settings 不允许隐藏（设置面板唯一入口）');
 });
 
-test('阶段5：归一化结果与签名不变（出厂配置字节级等价）', function () {
+test('阶段5：归一化结果与签名固定（GUID 化后签名为 my5wgt4）', function () {
   const m = require('../src/model/manifest.js');
   const loaded = m.load();
   assert.strictEqual(loaded.ok, true, loaded.error || '');
-  assert.strictEqual(loaded.signature, 'm902tls', '签名应逐字保持重构前值');
+  // 出厂配置 id 全部改 GUID 字面量（2026-12-05 技术债清理），签名由 m902tls 变为 my5wgt4。
+  assert.strictEqual(loaded.signature, 'my5wgt4', '签名应逐字保持 GUID 化后基线值');
   assert.strictEqual(m.signatureOf(loaded.config), loaded.signature);
 
   // 文件夹嵌套仍合法（folder.inFolder=true 的防回归探针）
@@ -2804,6 +2801,28 @@ console.log('\n[粘贴链接自动提取名称]');
     assert.ok(miniIdx > -1 && articleIdx > -1 && nameIdx > -1, '三处标签都应存在');
     assert.ok(miniIdx < nameIdx, '小程序链接应在名称之前');
     assert.ok(articleIdx < nameIdx, '文章链接应在名称之前');
+  });
+}
+
+// ---------- 技术债清理：GUID 生成器 ----------
+{
+  const idUtil = require('../src/utils/id.js');
+  test('makeItemId 前缀正确且三段式结构（app_/folder_）', function () {
+    const a = idUtil.makeItemId('app');
+    const f = idUtil.makeItemId('folder');
+    assert.ok(/^app_[0-9a-z]+_[0-9a-z]+_[0-9a-z]+$/.test(a), 'app id 格式: ' + a);
+    assert.ok(/^folder_[0-9a-z]+_[0-9a-z]+_[0-9a-z]+$/.test(f), 'folder id 格式: ' + f);
+  });
+  test('makeItemId 连续 200 次无重复（含同毫秒）', function () {
+    const seen = {};
+    for (let i = 0; i < 200; i++) {
+      const v = idUtil.makeItemId('app');
+      assert.ok(!seen[v], '重复 id: ' + v);
+      seen[v] = true;
+    }
+  });
+  test('makeItemId 缺省前缀为 app_', function () {
+    assert.ok(/^app_/.test(idUtil.makeItemId()), '缺省应为 app_ 前缀');
   });
 }
 

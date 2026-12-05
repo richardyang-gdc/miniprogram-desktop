@@ -5,6 +5,7 @@
 
 const gesture = require('./gesture.js');
 const pageModel = require('../model/page.js');
+const idUtil = require('../utils/id.js');
 const HOME_PAGE_SIZE = require('../utils/apps.js').HOME_PAGE_SIZE;
 
 // 与 index.js 同值常量（契约固定签名，不能通过参数传入）
@@ -227,7 +228,7 @@ function _finishSamePage(page, start, point, pages, reset, fromPage, fromIndex, 
       } else if (hitItem.type !== 'folder' && moved.type !== 'folder') {
         newFolder = {
           type: 'folder',
-          id: 'folder_' + Date.now(),
+          id: idUtil.makeItemId('folder'),
           name: page._uniqueName('文件夹'),
           children: [hitItem, moved]
         };

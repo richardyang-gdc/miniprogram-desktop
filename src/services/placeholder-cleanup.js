@@ -10,7 +10,7 @@
  *   - 系统功能图标（注册表判定）或 item.system === true
  *   - 文件夹本身
  *   - 用户改过 name（与出厂占位名不一致）
- *   - 已有可跳转目标：短链，或真实 16 位 AppID（非 wx000000000000000X）
+ *   - 已有可跳转目标：短链（技术债清理后只认 link）
  *
  * 纯函数：不读写 storage、不弹 UI。删除由 storage.loadState 在落盘前执行；
  * 删除前由 storage.autoSnapshot 自动留一份快照（设置→恢复可还原），
@@ -36,9 +36,6 @@ const STALE = {
   album: '相册'
 };
 
-const APPID_RE = /^wx[0-9a-f]{16}$/i;
-const FAKE_APPID_RE = /^wx0{8,}/i;
-
 // 扁平镜像字段优先，权威 data 兜底（老数据可能只有其中一处有值）
 function field(it, key) {
   const flat = it && typeof it[key] === 'string' ? it[key] : '';
@@ -46,13 +43,9 @@ function field(it, key) {
   return (flat || deep || '').trim();
 }
 
+// 技术债清理：用户只填短链，有 link 即视为有效目标；AppID 判断已删除。
 function hasRealTarget(it) {
-  const link = field(it, 'link');
-  const appid = field(it, 'appid');
-  if (link && !APPID_RE.test(link)) return true;                                  // 短链
-  if (link && APPID_RE.test(link) && !FAKE_APPID_RE.test(link)) return true;      // link 里填了真实 AppID
-  if (appid && APPID_RE.test(appid) && !FAKE_APPID_RE.test(appid)) return true;   // 真实 AppID 兜底
-  return false;
+  return !!field(it, 'link');
 }
 
 function isStale(it) {

@@ -38,7 +38,6 @@ function makeMiniapp(cfg) {
     id: cfg.id,
     name: cfg.name,
     link: cfg.link,
-    appid: cfg.appid,
     icon: cfg.icon,
     glyph: cfg.glyph,
     from: cfg.from,
@@ -203,15 +202,12 @@ function syncMissing(state, m, prevApplied) {
     // 已存在：只补空链接 / 空文章地址 / 文件夹缺失子图标，不动名称/位置/样式
     if (cfg.kind === 'miniapp') {
       const link = (cur.link || '').trim();
-      const appid = (cur.appid || '').trim();
-      if (!link && !appid && (cfg.link || cfg.appid)) {
+      if (!link && cfg.link) {
         cur.link = cfg.link;
-        cur.appid = cfg.appid;
         cur.demo = false;
         // 权威 data 里若已有旧值会反向覆盖扁平字段，必须同步改写
         if (!isPlain(cur.data)) cur.data = {};
         cur.data.link = cfg.link;
-        cur.data.appid = cfg.appid;
         cur.data.demo = false;
         changed = true;
       }

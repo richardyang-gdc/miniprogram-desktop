@@ -6,6 +6,7 @@ const {
   loadRecent
 } = require('../../utils/apps.js');
 const linkName = require('../../utils/link-name.js');
+const idUtil = require('../../utils/id.js');
 
 const storage = require('../../services/storage.js');
 const features = require('../../registry/features.js');
@@ -1113,8 +1114,7 @@ Page({
   openSetting(item) {
     const setting = Object.assign({}, item);
     if (!setting.name) setting.name = '';
-    // 优先显示短链；旧数据只有 appid 时也能继续编辑
-    if (!setting.link) setting.link = setting.appid || '';
+    // 技术债清理：不再从 appid 回填，图标链接只有 link 一个来源
     if (!setting.glyph) setting.glyph = (setting.name || '').charAt(0) || '应';
     if (!setting.from) setting.from = '#A9C6B4';
     if (!setting.to) setting.to = '#779F85';
@@ -1136,7 +1136,7 @@ Page({
     const kind = e.currentTarget.dataset.kind;
     if (!kind || kind === this.data.newKind) return;
     const name = (this.data.setting && this.data.setting.name) || '';
-    const created = appItem.create(kind, { id: 'app_' + Date.now(), name: name });
+    const created = appItem.create(kind, { id: idUtil.makeItemId('app'), name: name });
     this.setData({
       newKind: kind,
       setting: created,
@@ -1150,7 +1150,7 @@ Page({
   // 顶栏加号：新增图标到当前桌面（类型由面板选择，用模型 create 生成）
   openNewSetting() {
     const kind = this.data.newKind || 'miniapp';
-    const created = appItem.create(kind, { id: 'app_' + Date.now() });
+    const created = appItem.create(kind, { id: idUtil.makeItemId('app') });
     this.setData({
       setting: created,
       settingMode: 'new',
@@ -1275,11 +1275,8 @@ Page({
       if (f && f.key) extra[f.key] = (s[f.key] || '').trim();
     });
     const link = (s.link || '').trim();
-    // 短链（含协议或 #小程序://）可直接跳；wx AppID 需白名单但仍保存兼容
-    const isShortLink = !!link && !/^wx[0-9a-f]{16}$/i.test(link);
-    const appid = /^wx[0-9a-f]{16}$/i.test(link) ? link : '';
-    const placeholder = appid && (appid === 'wx0000000000000001' || appid.indexOf('0000000000') > -1);
-    const canLaunch = (isShortLink || (!!appid && !placeholder));
+    // 技术债清理：只保留短链，无 AppID 兜底/占位判定
+    const canLaunch = !!link;
     const name = (s.name || '').trim();
     const pages = clonePages(this.data.pages);
 
@@ -1299,7 +1296,7 @@ Page({
 
     if (this.data.settingMode === 'new') {
       const overrides = {
-        id: s.id || ('app_' + Date.now()),
+        id: s.id || idUtil.makeItemId('app'),
         name: name,
         icon: s.icon || '',
         glyph: (s.glyph || '').charAt(0) || name.charAt(0),
@@ -1307,7 +1304,7 @@ Page({
         to: s.to
       };
       if (kind === 'miniapp') {
-        Object.assign(overrides, { link: link, appid: appid, demo: canLaunch ? false : true });
+        Object.assign(overrides, { link: link, demo: canLaunch ? false : true });
       } else {
         Object.assign(overrides, extra, { demo: false });
       }
@@ -1336,7 +1333,7 @@ Page({
       to: s.to
     };
     if (kind === 'miniapp') {
-      Object.assign(patch, { link: link, appid: appid });
+      Object.assign(patch, { link: link });
     } else {
       Object.assign(patch, extra, { demo: false });
     }
@@ -1344,7 +1341,7 @@ Page({
     if (loc) {
       const locItems = pageModel.itemsOf(pages[loc.page]);
       const merged = Object.assign({}, locItems[loc.index], patch, {
-        // 小程序填入短链或真实 AppID 后才允许跳转；占位示例仍保持 demo
+        // 小程序填入短链后才允许跳转；空链接保持原 demo 状态
         demo: kind === 'miniapp'
           ? (canLaunch ? false : locItems[loc.index].demo)
           : false
