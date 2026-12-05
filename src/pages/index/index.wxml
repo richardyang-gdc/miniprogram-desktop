@@ -612,6 +612,14 @@
     </view>
   </bottom-sheet>
 
+  <!-- 导入模式：复用通用底部滑出面板，选项上方加说明小字 -->
+  <bottom-sheet show="{{importPanel}}" theme="{{theme}}" bind:close="onImportModeCancel">
+    <view class="import-sheet-tip">导入前会自动备份当前布局</view>
+    <view class="import-sheet-item" hover-class="export-sheet-item-hover" catchtap="onImportIncremental">增量导入</view>
+    <view class="import-sheet-item" hover-class="export-sheet-item-hover" catchtap="onImportOverwrite">覆盖导入</view>
+    <view class="import-sheet-cancel" hover-class="export-sheet-item-hover" catchtap="onImportModeCancel">取消</view>
+  </bottom-sheet>
+
   <!-- 设置面板：主题与备份均为数据驱动，新增主题/功能无需改 WXML；横向自动换行 -->
   <view class="folder-mask overlay {{themePanel ? 'overlay-show' : 'overlay-hide'}}" bindtap="closeThemePanel">
     <view wx:if="{{themePanel}}" class="setting-panel theme-panel" catchtap="noop">
@@ -659,10 +667,10 @@
         </view>
       </view>
       <view class="setting-row">
-        <text class="setting-row-label">布局互传：</text>
+        <text class="setting-row-label">桌面分享：</text>
         <view class="setting-options">
           <view class="setting-chip" hover-class="setting-chip-hover" catchtap="onExportLayout">
-            <text class="setting-chip-name">导出</text>
+            <text class="setting-chip-name">分享</text>
           </view>
           <view class="setting-chip" hover-class="setting-chip-hover" catchtap="onImportLayout">
             <text class="setting-chip-name">导入</text>

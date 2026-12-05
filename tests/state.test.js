@@ -3191,6 +3191,8 @@ console.log('\n[粘贴链接自动提取名称]');
     return {
       _state: null,
       reloaded: 0,
+      data: {},
+      setData: function (o) { Object.assign(this.data, o); },
       reloadFromStorage: function () { this.reloaded++; }
     };
   }
@@ -3320,31 +3322,31 @@ console.log('\n[粘贴链接自动提取名称]');
     });
   });
 
-  // === 模式选择（选中即导入，无二次确认）===
-  test('阶段2：selectMode 选中即回调、无二次确认弹窗；取消静默不回调', function () {
+  // === 模式选择（自定义底部面板：上方说明 + 选中即导入，无二次确认）===
+  test('阶段2：selectMode 滑出面板选中即回调、无二次确认；取消静默不回调', function () {
     let modalShown = false;
-    withWx({
-      showActionSheet: function (o) { o.success({ tapIndex: 0 }); },
-      showModal: function () { modalShown = true; }
-    }, function () {
+    withWx({ showModal: function () { modalShown = true; } }, function () {
+      const page = mkPage();
       let mode = null;
-      backupFeature.selectMode(function (m) { mode = m; });
+      backupFeature.selectMode(page, function (m) { mode = m; });
+      assert.strictEqual(page.data.importPanel, true, '导入模式面板滑出');
+      assert.strictEqual(mode, null, '未选中不回调');
+      featureRegistry.getAction('backup', 'importIncremental').run(page);
       assert.strictEqual(mode, 'incremental');
-    });
-    withWx({
-      showActionSheet: function (o) { o.success({ tapIndex: 1 }); },
-      showModal: function () { modalShown = true; }
-    }, function () {
-      let mode = null;
-      backupFeature.selectMode(function (m) { mode = m; });
+      assert.strictEqual(page.data.importPanel, false, '选中后收起面板');
+
+      mode = null;
+      backupFeature.selectMode(page, function (m) { mode = m; });
+      featureRegistry.getAction('backup', 'importOverwrite').run(page);
       assert.strictEqual(mode, 'overwrite');
+      assert.strictEqual(modalShown, false, '两种模式均不再弹二次确认窗口');
+
+      let called = false;
+      backupFeature.selectMode(page, function () { called = true; });
+      featureRegistry.getAction('backup', 'importCancel').run(page);
+      assert.strictEqual(called, false, '取消模式选择不回调');
+      assert.strictEqual(page.data.importPanel, false, '取消只收起面板');
     });
-    assert.strictEqual(modalShown, false, '两种模式均不再弹二次确认窗口');
-    let called = false;
-    withWx({ showActionSheet: function (o) { o.fail(); } }, function () {
-      backupFeature.selectMode(function () { called = true; });
-    });
-    assert.strictEqual(called, false, '取消模式选择不回调');
   });
 
   test('阶段2：pickAndReadFile 大文件超限明确提示、取消选文件静默', function () {
@@ -3384,7 +3386,6 @@ console.log('\n[粘贴链接自动提取名称]');
     let confirmModalShown = false;
     withWx({
       chooseMessageFile: function (o) { o.success({ tempFiles: [{ path: '/tmp/x.json', size: 200 }] }); },
-      showActionSheet: function (o) { o.success({ tapIndex: 0 }); },
       showModal: function (o) {
         if (o.confirmText === '导入') { confirmModalShown = true; o.success({ confirm: true }); }
       },
@@ -3397,6 +3398,8 @@ console.log('\n[粘贴链接自动提取名称]');
       }
     }, function () {
       backupFeature.doImport(page);
+      assert.strictEqual(page.data.importPanel, true, '读取文件后滑出导入模式面板');
+      featureRegistry.getAction('backup', 'importIncremental').run(page);
       assert.strictEqual(confirmModalShown, false, '选中模式后直接导入，不再弹二次确认');
       assert.strictEqual(page.reloaded, 1, '全流程落盘并 reload');
       const names2 = itemsOf(page._state.pages[0]).map(function (x) { return x.name; });
@@ -3604,6 +3607,38 @@ test('删除确认：文案为「图标名」，用直角引号包住，空名�
   } finally {
     global.wx.showModal = oldModal;
   }
+});
+
+test('设置面板文案：布局互传改桌面分享，导出按钮改分享', function () {
+  const fs = require('fs');
+  const wxml = fs.readFileSync('src/pages/index/index.wxml', 'utf8');
+  assert.ok(wxml.indexOf('<text class="setting-row-label">桌面分享：</text>') > -1, '行标签改为桌面分享');
+  assert.strictEqual(wxml.indexOf('布局互传'), -1, '不再出现旧标签');
+  assert.ok(/catchtap="onExportLayout">\s*<text class="setting-chip-name">分享<\/text>/.test(wxml),
+    '导出 chip 文本改为分享，点击接线不变');
+  assert.ok(/catchtap="onImportLayout">\s*<text class="setting-chip-name">导入<\/text>/.test(wxml),
+    '导入 chip 保持原样');
+});
+
+test('导入模式面板：选项上方说明「导入前会自动备份」，样式与接线就位', function () {
+  const fs = require('fs');
+  const featureRegistry = require('../src/registry/features.js');
+  const wxml = fs.readFileSync('src/pages/index/index.wxml', 'utf8');
+  const wxss = fs.readFileSync('src/pages/index/index.wxss', 'utf8');
+  const js = fs.readFileSync('src/pages/index/index.js', 'utf8');
+  const panel = wxml.slice(wxml.indexOf('<bottom-sheet show="{{importPanel}}"'));
+  assert.ok(panel.indexOf('<bottom-sheet show="{{importPanel}}"') === 0, '导入模式复用通用底部面板');
+  assert.ok(panel.indexOf('导入前会自动备份当前布局') > -1, '有说明小字');
+  assert.ok(panel.indexOf('导入前会自动备份当前布局') < panel.indexOf('>增量导入</view>'), '说明在选项上方');
+  assert.ok(/catchtap="onImportIncremental">增量导入/.test(panel) &&
+    /catchtap="onImportOverwrite">覆盖导入/.test(panel), '两个模式选项保留原交互');
+  assert.ok(wxss.indexOf('.import-sheet-tip') > -1 && wxss.indexOf('.import-sheet-item') > -1, '面板内容样式就位');
+  assert.ok(/importPanel: false/.test(js) && /onImportIncremental\(\)/.test(js) &&
+    /onImportOverwrite\(\)/.test(js) && /onImportModeCancel\(\)/.test(js), '页面薄接线就位');
+  ['importIncremental', 'importOverwrite', 'importCancel'].forEach(function (id) {
+    const action = featureRegistry.getAction('backup', id);
+    assert.ok(action && action.hidden === true, id + ' 是 hidden action');
+  });
 });
 
 console.log('\n汇总: PASS=' + passed + '  SKIP=' + skipped + '  FAIL=' + failed);

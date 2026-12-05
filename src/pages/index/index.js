@@ -217,6 +217,8 @@ Page({
     // 导出文件名：点「导出」后复用通用底部滑出面板，默认 wedeskbackup-YYMMDDhhmmss
     exportPanel: false,
     exportName: '',
+    // 导入模式：滑出面板，顶部说明「导入前会自动备份」
+    importPanel: false,
     // 内置功能操作入口（由 Feature actions 驱动，onLoad 时填充）
     featureActions: [],
     // 主题选项行（由 Feature settingsRows 驱动，type=choice 且 group=theme）
@@ -1488,6 +1490,20 @@ Page({
   // 设置面板「导入」：与导出同行的隐藏 action，按 id 取，不占备份恢复行 chip 位
   onImportLayout() {
     const action = features.getAction('backup', 'importLayout');
+    if (action && typeof action.run === 'function') action.run(this);
+  },
+
+  // 导入模式滑出面板：选中直接执行，取消只收起面板
+  onImportIncremental() {
+    const action = features.getAction('backup', 'importIncremental');
+    if (action && typeof action.run === 'function') action.run(this);
+  },
+  onImportOverwrite() {
+    const action = features.getAction('backup', 'importOverwrite');
+    if (action && typeof action.run === 'function') action.run(this);
+  },
+  onImportModeCancel() {
+    const action = features.getAction('backup', 'importCancel');
     if (action && typeof action.run === 'function') action.run(this);
   },
 

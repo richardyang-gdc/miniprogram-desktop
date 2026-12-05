@@ -318,16 +318,38 @@ function pickAndReadFile(cb) {
   });
 }
 
-// 模式选择：选中「增量导入 / 覆盖导入」后直接回调执行，不再二次确认；取消静默。
-function selectMode(cb) {
-  wx.showActionSheet({
-    itemList: ['增量导入', '覆盖导入'],
-    success: function (res) {
-      if (typeof res.tapIndex !== 'number') return;
-      cb(res.tapIndex === 0 ? 'incremental' : 'overwrite');
-    },
-    fail: function () {} // 用户取消模式选择，静默
-  });
+// 模式选择：原生 actionSheet 无法在选项上方插说明文字，改用通用底部面板。
+// 选中「增量导入 / 覆盖导入」后直接回调执行，不再二次确认；取消静默。
+let pendingImportMode = null;
+
+function selectMode(page, cb) {
+  const done = typeof cb === 'function' ? cb : null;
+  // 无页面上下文时保留原生菜单兜底，供测试/非页面调用，不改变外部契约
+  if (!page || typeof page.setData !== 'function') {
+    wx.showActionSheet({
+      itemList: ['增量导入', '覆盖导入'],
+      success: function (res) {
+        if (typeof res.tapIndex !== 'number' || !done) return;
+        done(res.tapIndex === 0 ? 'incremental' : 'overwrite');
+      },
+      fail: function () {}
+    });
+    return;
+  }
+  pendingImportMode = done;
+  page.setData({ importPanel: true });
+}
+
+function closeImportPanel(page) {
+  pendingImportMode = null;
+  if (page && typeof page.setData === 'function') page.setData({ importPanel: false });
+}
+
+function chooseImportMode(page, mode) {
+  const done = pendingImportMode;
+  pendingImportMode = null;
+  if (page && typeof page.setData === 'function') page.setData({ importPanel: false });
+  if (done) done(mode);
 }
 
 // 写回自定义图标：必须全部成功才落盘 state（失败已 modal 提示，返回 false）。
@@ -401,7 +423,7 @@ function doImport(page) {
       wx.showModal({ title: '导入失败', content: parsed.error, showCancel: false });
       return;
     }
-    selectMode(function (mode) {
+    selectMode(page, function (mode) {
       const current = page && page._state ? page._state : storage.loadState();
       applyImport(page, current, mode, parsed);
     });
@@ -460,6 +482,25 @@ const actions = [
     title: '导入',
     hidden: true,
     run: function (page) { doImport(page); }
+  },
+  {
+    // 导入模式面板：顶部说明「导入前会自动备份」，选中即执行；hidden 不占 chip 位
+    id: 'importIncremental',
+    title: '增量导入',
+    hidden: true,
+    run: function (page) { chooseImportMode(page, 'incremental'); }
+  },
+  {
+    id: 'importOverwrite',
+    title: '覆盖导入',
+    hidden: true,
+    run: function (page) { chooseImportMode(page, 'overwrite'); }
+  },
+  {
+    id: 'importCancel',
+    title: '导入模式取消',
+    hidden: true,
+    run: function (page) { closeImportPanel(page); }
   }
 ];
 
@@ -495,6 +536,8 @@ module.exports = {
   doImport: doImport,
   pickAndReadFile: pickAndReadFile,
   selectMode: selectMode,
+  closeImportPanel: closeImportPanel,
+  chooseImportMode: chooseImportMode,
   applyImport: applyImport,
   writeImportImages: writeImportImages,
   MAX_IMPORT_BYTES: MAX_IMPORT_BYTES
