@@ -49,6 +49,11 @@ function onItemTouchMove(page, e) {
   let target = start.targetPage;
   const overDock = page._pointInRect(touch, page._dockRect);
   const dockIdx = overDock ? page._dockIndexAt(touch) : -1;
+  // 桌面图标悬停在程序坞图标上：记住替换目标，用于按压态与松手结算。
+  // 设置图标固定在程序坞原位，不作为替换目标。
+  const dockTarget = overDock && dockIdx >= 0 ? (page.data.dockApps || [])[dockIdx] : null;
+  const dockReplaceIndex = overDock && start.source === 'grid' && dockIdx >= 0 &&
+    dockTarget && dockTarget.id !== 'settings' ? dockIdx : -1;
 
   // 切桌面（所见即所得）：只认屏幕左右边缘窄条。
   const width = page._windowWidth || 375;
@@ -143,7 +148,8 @@ function onItemTouchMove(page, e) {
     dropIndex: dropIndex,
     hitIndex: cover,
     dockDrop: overDock,
-    dockDropIndex: overDock && !dockPreview ? dockIdx : -1,
+    dockDropIndex: overDock && !dockPreview && start.source === 'dock' ? dockIdx : -1,
+    dockReplaceIndex: dockReplaceIndex,
     edgeHint: !overDock && target >= pageCount,
     homeHeight: page._calcHomeHeight(true)
   };
@@ -300,6 +306,7 @@ function onItemTouchEnd(page, e) {
     hitIndex: -1,
     dockDrop: false,
     dockDropIndex: -1,
+    dockReplaceIndex: -1,
     edgeHint: false,
     homeHeight: page._calcHomeHeight(page.data.editing)
   };
@@ -355,6 +362,22 @@ function onItemTouchEnd(page, e) {
       }
       page.setData(reset);
       return;
+    }
+
+    // 桌面 → 程序坞：悬停在某个图标上时替换该格，原图标回桌面；
+    // 落在空白处仍走原来的插入逻辑（满位时保持静默，不破坏既有行为）。
+    if (start.source === 'grid') {
+      const hoverIndex = typeof page.data.dockReplaceIndex === 'number' && page.data.dockReplaceIndex >= 0
+        ? page.data.dockReplaceIndex
+        : dockIndex;
+      const target = hoverIndex >= 0 ? (page.data.dockApps || [])[hoverIndex] : null;
+      if (target && target.id !== 'settings' && typeof page._replaceDockItem === 'function') {
+        if (page._replaceDockItem(dragged, hoverIndex) && wx.vibrateShort) {
+          wx.vibrateShort({ type: 'medium' });
+        }
+        page.setData(reset);
+        return;
+      }
     }
 
     const insertAt = dockIndex >= 0 ? dockIndex : page.data.dockApps.length;

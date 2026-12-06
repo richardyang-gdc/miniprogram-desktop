@@ -180,6 +180,8 @@ Page({
     hitIndex: -1,
     dockDrop: false,
     dockDropIndex: -1,
+    // 桌面图标悬停在程序坞某格上方时的替换目标（仅桌面来源；-1 表示无目标）
+    dockReplaceIndex: -1,
     edgeHint: false,
     searchOpen: false,
     searchFocus: false,
@@ -449,6 +451,37 @@ Page({
     const after = pages.indexOf(currentRef);
     const current = after > -1 ? after : Math.max(0, this.data.currentPage - 1);
     this._commit(pages, dock, { current: current });
+    return true;
+  },
+
+  // 桌面图标拖到程序坞某格：替换该格，原程序坞图标追加回当前桌面。
+  // 设置图标按出厂策略固定在程序坞原位，不能作为替换目标。
+  _replaceDockItem(item, dockIndex) {
+    if (!item || !item.id) return false;
+    const dock = (this.data.dockApps || []).slice();
+    const at = Number(dockIndex);
+    if (!(at >= 0) || at >= dock.length) return false;
+    const outgoing = dock[at];
+    if (!outgoing || outgoing.id === 'settings') return false;
+    if ((this.data.dockIds || []).indexOf(item.id) > -1) return false;
+    const pages = clonePages(this.data.pages);
+    const currentRef = pages[this.data.currentPage];
+    const moved = detachItem(pages, item.id);
+    if (!moved) return false;
+    dock.splice(at, 1, moved);
+    // 摘除图标可能清空并移除当前页，页码要跟着回退而不是越界
+    let dest = pages.indexOf(currentRef);
+    if (dest < 0) dest = Math.max(0, this.data.currentPage - 1);
+    if (dest < 0 || dest >= pages.length) dest = pages.length - 1;
+    if (!pages[dest]) pages[dest] = this._newPage([]);
+    const items = pageModel.itemsOf(pages[dest]);
+    if (items.length >= HOME_PAGE_SIZE) {
+      pages.splice(dest + 1, 0, this._newPage([outgoing], dest + 1));
+      dest += 1;
+    } else {
+      items.push(outgoing);
+    }
+    this._commit(pages, dock, { current: dest });
     return true;
   },
 

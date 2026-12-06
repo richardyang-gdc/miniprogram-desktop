@@ -40,6 +40,7 @@
 - AppID：`wx0163d972713c9274`；原生小程序，无云开发。
 - 跳转优先短链 `shortLink`，AppID 兜底；用户取消跳转静默。
 - Dock 与桌面图标互斥归属；设置图标全局唯一且不可删；名称全局唯一。
+- 桌面图标拖入程序坞（2026-12-06）：悬停在普通 Dock 图标上显示按压阴影（`dock-replace-target`），松手调用 `_replaceDockItem` 替换该格；被替换的 Dock 图标追加到当前桌面末尾（满 20 则新建承接页），设置图标因固定程序坞原位不参与替换。落在空白处仍走原 `_addToDock` 插入逻辑（满位静默）。悬停目标只由 `drag.js` 写入 `dockReplaceIndex`，页面层不写微信 API 调用。
 - 出厂基线：维护者唯一编辑 `src/config/desktop.init.js`（.js 模块导出纯数据，一行一个图标）；可配桌面ID、普通/系统图标、系统图标显隐（`visible:false` 连老桌面已有那份一并删）；**系统功能图标默认 `desktop: 1`**，settings 例外固定 `dock:true`、永不隐藏且原位保留。归属三选一 `desktop:N`/`dock:true`/`visible:false` 必须且只能写一个，name 必填，未注册系统 id 会被拦下，校验失败零副作用不白屏。新增普通图标只需改此文件+上传；改已有行的名称/链接/归属不会推给老用户；仅用 appid 兜底需加 `app.json` 白名单；新系统功能须先在 `registry/system-features.js` 注册。
 - 初始化唯一入口 `storage.loadState()`：首次安装 full 全量铺桌面；发版配置签名变化走 sync 增量（只补新增 id 与空链接，不覆盖手填、不移动图标、appliedIds 防补回）；签名一致跳过。系统图标显隐由 policy 每次归一化，不依赖 sync。
 - 数据层占位清理（R2.5）：`services/placeholder-cleanup.js`，仅 8 个弃用 id + 原名 + 无短链/真实 AppID 才删；系统图标/文件夹/改名/有效链接一律保留。仅非首次安装跑一次，删前自动留快照（设置→恢复可还原），`features['placeholder-cleanup'].done` 防重复；恢复备份后 done 提升 true（所见即所得）。桌面2 出厂放 WorkBuddy（短链，无需白名单）。

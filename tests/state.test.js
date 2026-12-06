@@ -3810,4 +3810,152 @@ test('用户可见文案统一：Dock 改为程序坞', function () {
   assert.strictEqual(files.length, 5, '覆盖全部用户可见文案文件');
 });
 
+test('桌面拖入程序坞：悬停目标写入 dockReplaceIndex，松手走替换而非插入', function () {
+  const drag = require('../src/services/drag.js');
+  const pageModel = require('../src/model/page.js');
+  const dragged = { id: 'g', type: 'app', name: 'G', link: 'LG' };
+  const dock = [
+    { id: 'd1', type: 'app', name: 'D1', link: 'L1' },
+    { id: 'd2', type: 'app', name: 'D2', link: 'L2' },
+    { id: 'd3', type: 'app', name: 'D3', link: 'L3' },
+    { id: 'settings', type: 'app', name: '设置', system: true }
+  ];
+  const baseData = {
+    pages: [pageModel.create([dragged], { name: '桌面1' })],
+    dockApps: dock,
+    dockIds: dock.map(function (it) { return it.id; }),
+    currentPage: 0,
+    previewPage: null,
+    previewDock: null,
+    dragIndex: -1,
+    dragging: false,
+    editing: true,
+    folderEditing: false,
+    dockDrop: false,
+    dockDropIndex: -1,
+    dockReplaceIndex: -1,
+    dropIndex: -1,
+    hitIndex: -1,
+    edgeHint: false,
+    homeHeight: 520,
+    searchOpen: false
+  };
+
+  // 悬停计算：桌面来源落在第 2 格 → 记录替换目标，不再使用原来的放大高亮
+  const hover = {
+    data: Object.assign({}, baseData),
+    _touchStart: {
+      source: 'grid', index: 0, id: 'g', page: 0, x: 100, y: 200, time: Date.now(),
+      moved: true, targetPage: 0, switchX: 100, lastSwitchAt: 0, edgeArmed: false
+    },
+    _dockRect: { left: 0, right: 375, top: 700, bottom: 800 },
+    _dockItemRects: [],
+    _rects: [],
+    _windowWidth: 375,
+    _previewBase: [],
+    _previewSlot: -1,
+    _dockBase: null,
+    _dockSlot: -1,
+    _calcHomeHeight: function () { return 600; },
+    _pointInRect: function () { return true; },
+    _dockIndexAt: function () { return 1; },
+    _judgePoint: function (x, y) { return { x: x, y: y }; },
+    _findCoverIndex: function () { return -1; },
+    _findDropIndex: function () { return -1; },
+    _findDockDropIndex: function () { return -1; },
+    measureRects: function () {},
+    _flashDots: function () {},
+    setData: function (o, cb) { Object.assign(this.data, o); if (cb) cb(); }
+  };
+  drag.onItemTouchMove(hover, { touches: [{ clientX: 120, clientY: 730 }] });
+  assert.strictEqual(hover.data.dockReplaceIndex, 1, '悬停第 2 格应记录替换目标');
+  assert.strictEqual(hover.data.dockDropIndex, -1, '桌面来源不再使用 Dock 内放大高亮');
+
+  // 松手结算：优先用悬停目标替换，不能退回插入逻辑
+  const end = {
+    data: Object.assign({}, baseData, { dragging: true, dockDrop: true, dockReplaceIndex: 1 }),
+    _touchStart: {
+      source: 'grid', index: 0, id: 'g', page: 0, x: 100, y: 700, time: Date.now(),
+      moved: true, targetPage: 0, switchX: 100, lastSwitchAt: 0, edgeArmed: false
+    },
+    _lastDragPoint: { x: 120, y: 730 },
+    _dockRect: { left: 0, right: 375, top: 700, bottom: 800 },
+    _calcHomeHeight: function () { return 600; },
+    _pointInRect: function () { return true; },
+    _dockIndexAt: function () { return 1; },
+    _cancelLongPress: function () {},
+    setData: function (o, cb) { Object.assign(this.data, o); if (cb) cb(); },
+    _replaceDockItem: function (item, index) { this.replaced = { id: item.id, index: index }; return true; },
+    _addToDock: function () { this.added = true; return true; }
+  };
+  drag.onItemTouchEnd(end, { changedTouches: [{ clientX: 120, clientY: 730 }] });
+  assert.deepStrictEqual(end.replaced, { id: 'g', index: 1 }, '松手应替换悬停格');
+  assert.strictEqual(end.added, undefined, '不应再走原来的插入逻辑');
+  assert.strictEqual(end.data.dockReplaceIndex, -1, '松手后替换目标复位');
+});
+
+test('程序坞替换数据层：新图标进 Dock，原图标追加桌面，设置图标不可替换', function () {
+  const fs = require('fs');
+  const pageModel = require('../src/model/page.js');
+  const oldPage = global.Page;
+  const oldGetApp = global.getApp;
+  let cfg = null;
+  global.Page = function (c) { cfg = c; };
+  global.getApp = function () { return { globalData: {} }; };
+  try {
+    const indexPath = require.resolve('../src/pages/index/index.js');
+    delete require.cache[indexPath];
+    require(indexPath);
+  } finally {
+    global.Page = oldPage;
+    global.getApp = oldGetApp;
+  }
+  assert.ok(cfg && typeof cfg._replaceDockItem === 'function', '页面应提供替换数据方法');
+
+  const dragged = { id: 'g', type: 'app', name: 'G', link: 'LG' };
+  const dock = [
+    { id: 'd1', type: 'app', name: 'D1', link: 'L1' },
+    { id: 'd2', type: 'app', name: 'D2', link: 'L2' },
+    { id: 'd3', type: 'app', name: 'D3', link: 'L3' },
+    { id: 'settings', type: 'app', name: '设置', system: true }
+  ];
+  const mock = {
+    data: {
+      pages: [pageModel.create([dragged, { id: 'a', type: 'app', name: 'A', link: 'LA' }], { name: '桌面1' })],
+      dockApps: dock,
+      dockIds: dock.map(function (it) { return it.id; }),
+      currentPage: 0
+    },
+    _newPage: function (items) { return pageModel.create(items || [], { name: '新桌面' }); },
+    _commit: function (pages, nextDock, options) {
+      this.committed = { pages: pages, dock: nextDock, options: options };
+    }
+  };
+  assert.strictEqual(cfg._replaceDockItem.call(mock, dragged, 1), true);
+  assert.deepStrictEqual(mock.committed.dock.map(function (it) { return it.id; }),
+    ['d1', 'g', 'd3', 'settings'], '只替换目标格，其它格原位不动');
+  assert.deepStrictEqual(pageModel.itemsOf(mock.committed.pages[0]).map(function (it) { return it.id; }),
+    ['a', 'd2'], '原程序坞图标追加到桌面末尾，被拖图标从桌面摘除');
+  assert.strictEqual(mock.committed.options.current, 0, '仍停留在当前桌面');
+
+  const blocked = {
+    data: {
+      pages: [pageModel.create([{ id: 'x', type: 'app', name: 'X', link: 'LX' }], { name: '桌面1' })],
+      dockApps: dock,
+      dockIds: dock.map(function (it) { return it.id; }),
+      currentPage: 0
+    },
+    _commit: function () { this.committed = true; }
+  };
+  assert.strictEqual(cfg._replaceDockItem.call(blocked, { id: 'x', type: 'app', name: 'X', link: 'LX' }, 3), false,
+    '设置图标不能被替换');
+  assert.strictEqual(blocked.committed, undefined, '拒绝替换时零副作用');
+
+  const wxml = fs.readFileSync('src/pages/index/index.wxml', 'utf8');
+  const wxss = fs.readFileSync('src/pages/index/index.wxss', 'utf8');
+  assert.ok(wxml.indexOf('dockReplaceIndex === index && dragging') > -1, '目标格应绑定按压态 class');
+  assert.ok(wxss.indexOf('.dock-replace-target .dock-icon') > -1 &&
+    wxss.indexOf('inset 0 8rpx 16rpx rgba(0, 0, 0, 0.28)') > -1, '按压态应有内凹阴影');
+});
+
 console.log('\n汇总: PASS=' + passed + '  SKIP=' + skipped + '  FAIL=' + failed);

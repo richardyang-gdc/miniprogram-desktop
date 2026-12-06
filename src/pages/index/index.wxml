@@ -265,7 +265,7 @@
     <!-- 文章：仅在非编辑态走纯 tap 分支；编辑态交给通用分支才能拖出 Dock -->
     <view
       wx:if="{{item.kind === 'article' && !editing}}"
-      class="dock-item {{editing ? 'jiggling' : ''}}"
+      class="dock-item {{editing ? 'jiggling' : ''}} {{dockReplaceIndex === index && dragging ? 'dock-replace-target' : ''}}"
       hover-class="dock-item-hover"
       hover-stay-time="80"
       data-index="{{index}}"
@@ -302,7 +302,7 @@
     <!-- 其它类型：原有完整手势分支，逐字保持不变 -->
     <view
       wx:else
-      class="dock-item {{editing ? 'jiggling' : ''}} {{dockDropIndex === index && dragging && !previewDock ? 'dock-item-target' : ''}}"
+      class="dock-item {{editing ? 'jiggling' : ''}} {{dockDropIndex === index && dragging && !previewDock ? 'dock-item-target' : ''}} {{dockReplaceIndex === index && dragging ? 'dock-replace-target' : ''}}"
       hover-class="dock-item-hover"
       hover-stay-time="80"
       data-index="{{index}}"
