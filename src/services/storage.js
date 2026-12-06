@@ -19,6 +19,7 @@ const migrator = require('../services/migrator.js');
 const manifest = require('../model/manifest.js');
 const desktopInit = require('./desktop-init.js');
 const placeholderCleanup = require('./placeholder-cleanup.js');
+const themesConfig = require('../config/themes.js');
 
 const STATE_KEY = 'home_state_v3';
 /** 结构版本：v4 起 pages 为 [{ id, name, items }] */
@@ -77,7 +78,7 @@ function readLegacyRaw() {
     dock: Array.isArray(rawDockItems) ? rawDockItems.filter(function (it) { return it && it.id; }).slice(0, 4) : [],
     legacyDockIds: Array.isArray(rawDockIds) ? rawDockIds : [],
     recent: Array.isArray(rawRecent) ? rawRecent.filter(function (r) { return r && r.id; }).slice(0, 20) : [],
-    settings: { theme: rawTheme === 'light' ? 'light' : 'dark' },
+    settings: { theme: themesConfig.normalize(rawTheme) },
     features: {},
     realAppsDone: rawRealApps === true || rawRealApps === 1 || rawRealApps === '1'
   };
@@ -124,7 +125,7 @@ function loadState() {
       if (isAuthoritative(raw)) {
         // 权威数据仍做防御性规整（设置唯一、Dock ≤4、系统图标按配置显隐），主题以权威 key 为准
         state = migrator.migrate(raw, policy);
-        state.settings.theme = state.settings.theme === 'light' ? 'light' : 'dark';
+        state.settings.theme = themesConfig.normalize(state.settings.theme);
         // Dock 应用名称显隐：缺省/旧数据一律不显示，保持出厂默认一致
         state.settings.dockShowName = state.settings.dockShowName === true;
       }
@@ -184,7 +185,7 @@ function saveState(state, options) {
   });
   const dock = appItem.syncList((s.dock || []).slice(0, 4));
   const recent = (s.recent || []).slice(0, 20);
-  const theme = (s.settings && s.settings.theme) === 'light' ? 'light' : 'dark';
+  const theme = themesConfig.normalize(s.settings && s.settings.theme);
   const normalized = {
     version: STATE_VERSION,
     pages: pages,

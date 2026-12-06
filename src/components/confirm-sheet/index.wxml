@@ -1,0 +1,20 @@
+<bottom-sheet show="{{show}}" theme="{{theme}}" mask-closable="{{maskClosable}}" bind:close="onShellClose">
+  <view class="confirm-sheet-content sheet-{{theme}}">
+    <view wx:if="{{title}}" class="confirm-sheet-title">{{title}}</view>
+    <view wx:if="{{content}}" class="confirm-sheet-body">{{content}}</view>
+    <view class="confirm-sheet-actions">
+      <view
+        wx:if="{{showCancel || !showConfirm}}"
+        class="confirm-sheet-btn confirm-sheet-cancel {{showConfirm ? 'confirm-sheet-split' : ''}}"
+        hover-class="confirm-sheet-btn-hover"
+        catchtap="onCancel"
+      >{{cancelText}}</view>
+      <view
+        wx:if="{{showConfirm || !showCancel}}"
+        class="confirm-sheet-btn confirm-sheet-confirm {{danger ? 'confirm-sheet-danger' : ''}}"
+        hover-class="confirm-sheet-btn-hover"
+        catchtap="onConfirm"
+      >{{confirmText}}</view>
+    </view>
+  </view>
+</bottom-sheet>

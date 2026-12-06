@@ -1,4 +1,4 @@
-<view class="screen {{theme === 'light' ? 'theme-light' : ''}}">
+<view class="screen theme-{{theme}}">
   <!-- 顶部安全区占位（不显示状态栏内容） -->
   <view style="height:{{statusBarHeight}}px"></view>
 
@@ -642,6 +642,26 @@
     <view class="import-sheet-item" hover-class="export-sheet-item-hover" catchtap="onImportIncremental">增量导入</view>
     <view class="import-sheet-item" hover-class="export-sheet-item-hover" catchtap="onImportOverwrite">覆盖导入</view>
     <view class="import-sheet-cancel" hover-class="export-sheet-item-hover" catchtap="onImportModeCancel">取消</view>
+  </bottom-sheet>
+
+  <!-- 通用确认面板：重置 / 恢复二次确认 / 图标删除三处共用一个实例，参数由 confirmKind 决定 -->
+  <confirm-sheet
+    show="{{confirmPanel}}"
+    theme="{{theme}}"
+    title="{{confirmTitle}}"
+    content="{{confirmContent}}"
+    confirmText="{{confirmOkText}}"
+    cancelText="{{confirmCancelText}}"
+    danger="{{confirmDanger}}"
+    bind:confirm="onConfirmOk"
+    bind:cancel="onConfirmCancel"
+  />
+
+  <!-- 恢复备份：复用通用底部滑出面板，选中某项后仍走二次确认 -->
+  <bottom-sheet show="{{restorePanel}}" theme="{{theme}}" bind:close="onRestoreCancel">
+    <view class="restore-sheet-title">选择要恢复的备份</view>
+    <view wx:for="{{restoreItems}}" wx:key="index" class="import-sheet-item" data-index="{{index}}" hover-class="export-sheet-item-hover" catchtap="onRestorePick">{{item}}</view>
+    <view class="import-sheet-cancel" hover-class="export-sheet-item-hover" catchtap="onRestoreCancel">取消</view>
   </bottom-sheet>
 
   <!-- 设置面板：主题与备份均为数据驱动，新增主题/功能无需改 WXML；横向自动换行 -->

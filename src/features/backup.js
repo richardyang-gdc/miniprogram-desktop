@@ -110,9 +110,86 @@ function doBackup(page) {
   state.features.backup = nextBackup;
   persist(page, state);
   wx.showToast({
-    title: '已备份（' + nextBackup.snapshots.length + '/' + MAX_SNAPSHOTS + '）',
+    title: '已循环覆盖备份(' + nextBackup.snapshots.length + '/' + MAX_SNAPSHOTS + ')',
     icon: 'success'
   });
+}
+
+// 恢复选择：原生 actionSheet 无法统一外观，改用通用底部面板。
+// 保存待选列表（面板选中后才二次确认）；无页面上下文时保留原生菜单兜底，供测试/非页面调用。
+let pendingRestore = null;
+let pendingRestoreConfirm = null;
+
+function restoreItemLabel(s) {
+  return /布局$/.test(s.label) ? s.label : s.label + '的布局';
+}
+
+// 恢复二次确认：真实页面走通用 confirm-sheet，无页面上下文保留原生菜单兜底
+function confirmRestore(page, entry, list) {
+  if (!entry) return;
+  const text = '将用「' + entry.label + '」的备份替换当前全部桌面、程序坞与设置（备份列表本身保留）。确定继续吗？';
+  if (!page || typeof page.setData !== 'function') {
+    wx.showModal({
+      title: '恢复备份',
+      content: text,
+      confirmText: '恢复',
+      cancelText: '取消',
+      success: function (confirm) {
+        if (!confirm.confirm) return;
+        applyRestore(page, entry, list);
+      }
+    });
+    return;
+  }
+  pendingRestoreConfirm = { page: page, entry: entry, list: list };
+  page.setData({
+    confirmPanel: true,
+    confirmKind: 'restore',
+    confirmTitle: '恢复备份',
+    confirmContent: text,
+    confirmOkText: '恢复',
+    confirmCancelText: '取消',
+    confirmDanger: false
+  });
+}
+
+// 关闭通用确认面板（取消 / 点遮罩共用），同时清掉各场景暂存的数据
+function closeConfirmPanel(page) {
+  pendingRestoreConfirm = null;
+  if (page) page._confirmHandler = null;
+  if (page && typeof page.setData === 'function') {
+    page.setData({ confirmPanel: false, confirmKind: '' });
+  }
+}
+
+// 重置场景：填通用确认面板参数（标题居中、正文左对齐由 confirm-sheet 组件负责）
+function openResetConfirm(page) {
+  if (!page || typeof page.setData !== 'function') return;
+  page.setData({
+    confirmPanel: true,
+    confirmKind: 'reset',
+    confirmTitle: '重置',
+    confirmContent: '将按出厂配置重建全部桌面与程序坞，当前布局会被替换。重置前会自动备份，可在「恢复」中回退。确定继续吗？',
+    confirmOkText: '重置',
+    confirmCancelText: '取消',
+    confirmDanger: false
+  });
+}
+
+// 重置执行：原 resetConfirm 内部逻辑，执行链仍是 storage.resetToManifest
+function performReset(page) {
+  if (page && typeof page.setData === 'function') page.setData({ confirmPanel: false, confirmKind: '' });
+  // R2：出厂配置 reset 全量重建；storage.resetToManifest 重建前自动留一份备份快照
+  const state = page && page._state ? page._state : storage.loadState();
+  const saved = storage.resetToManifest(state);
+  if (!saved) {
+    wx.showToast({ title: '出厂配置有误，已取消', icon: 'none' });
+    return;
+  }
+  if (page) {
+    if (typeof page.setData === 'function') page.setData({ editing: false, folderEditing: false });
+    if (typeof page.reloadFromStorage === 'function') page.reloadFromStorage();
+  }
 }
 
 function doRestore(page) {
@@ -122,27 +199,33 @@ function doRestore(page) {
     wx.showModal({ title: '暂无备份', content: '请先点「备份当前布局」保存一份快照。', showCancel: false });
     return;
   }
-  wx.showActionSheet({
-    itemList: list.slice(0, ACTION_SHEET_LIMIT).map(function (s) {
-      return /布局$/.test(s.label) ? s.label : s.label + '的布局';
-    }),
-    success: function (res) {
-      if (typeof res.tapIndex !== 'number') return;
-      const entry = list[res.tapIndex];
-      if (!entry) return;
-      wx.showModal({
-        title: '恢复备份',
-        content: '将用 ' + entry.label + ' 的备份替换当前全部桌面、程序坞与设置（备份列表本身保留）。此操作不可撤销。',
-        confirmText: '恢复',
-        cancelText: '取消',
-        success: function (confirm) {
-          if (!confirm.confirm) return;
-          applyRestore(page, entry, list);
-        }
-      });
-    },
-    fail: function () {} // 用户取消选择，静默
-  });
+  const items = list.slice(0, ACTION_SHEET_LIMIT).map(restoreItemLabel);
+  if (!page || typeof page.setData !== 'function') {
+    wx.showActionSheet({
+      itemList: items,
+      success: function (res) {
+        if (typeof res.tapIndex !== 'number') return;
+        confirmRestore(page, list[res.tapIndex], list);
+      },
+      fail: function () {} // 用户取消选择，静默
+    });
+    return;
+  }
+  pendingRestore = { page: page, list: list };
+  page.setData({ restorePanel: true, restoreItems: items });
+}
+
+function closeRestorePanel(page) {
+  pendingRestore = null;
+  if (page && typeof page.setData === 'function') page.setData({ restorePanel: false });
+}
+
+function pickRestore(page, index) {
+  const ctx = pendingRestore;
+  pendingRestore = null;
+  if (page && typeof page.setData === 'function') page.setData({ restorePanel: false });
+  if (!ctx || typeof index !== 'number') return;
+  confirmRestore(ctx.page || page, ctx.list[index], ctx.list);
 }
 
 function applyRestore(page, entry, currentList) {
@@ -540,12 +623,78 @@ const actions = [
     run: function (page) { doRestore(page); }
   },
   {
-    // 恢复出厂：复用页面已有的 resetLayout（storage.resetToManifest 重建前自动留快照）
+    // 恢复出厂入口：滑出通用确认面板（storage.resetToManifest 重建前自动留快照）
     id: 'factoryReset',
     title: '重置',
+    run: openResetConfirm
+  },
+  {
+    // 通用确认面板：重置场景填参（页面只接线，执行仍在本 feature 内）
+    id: 'resetOpen',
+    title: '重置确认打开',
+    hidden: true,
+    run: openResetConfirm
+  },
+  {
+    // 重置执行：保留原 id，执行链仍是 storage.resetToManifest
+    id: 'resetConfirm',
+    title: '重置确认执行',
+    hidden: true,
+    run: performReset
+  },
+  {
+    id: 'resetCancel',
+    title: '重置确认取消',
+    hidden: true,
+    run: closeConfirmPanel
+  },
+  {
+    // 通用确认面板「确认」：按 confirmKind 分发到三个业务，页面只需一行接线
+    id: 'confirmOk',
+    title: '确认面板确认',
+    hidden: true,
     run: function (page) {
-      if (page && typeof page.resetLayout === 'function') page.resetLayout();
+      const kind = page && page.data ? page.data.confirmKind : '';
+      if (kind === 'restore') {
+        const ctx = pendingRestoreConfirm;
+        pendingRestoreConfirm = null;
+        if (page && typeof page.setData === 'function') page.setData({ confirmPanel: false, confirmKind: '' });
+        if (ctx) applyRestore(ctx.page || page, ctx.entry, ctx.list);
+        return;
+      }
+      if (kind === 'delete') {
+        const handler = page && page._confirmHandler;
+        if (page) page._confirmHandler = null;
+        if (page && typeof page.setData === 'function') page.setData({ confirmPanel: false, confirmKind: '' });
+        if (typeof handler === 'function') handler();
+        return;
+      }
+      performReset(page); // 默认 reset
     }
+  },
+  {
+    // 通用确认面板「取消」：点按钮与点遮罩走同一条链
+    id: 'confirmCancel',
+    title: '确认面板取消',
+    hidden: true,
+    run: closeConfirmPanel
+  },
+  {
+    // 恢复备份列表面板：页面只传选中 index，列表与二次确认都在本 feature 内
+    id: 'restorePick',
+    title: '选择备份',
+    hidden: true,
+    run: function (page) {
+      const index = page && page.data && typeof page.data.restorePickIndex === 'number'
+        ? page.data.restorePickIndex : -1;
+      pickRestore(page, index);
+    }
+  },
+  {
+    id: 'restoreCancel',
+    title: '恢复选择取消',
+    hidden: true,
+    run: function (page) { closeRestorePanel(page); }
   },
   {
     // 导出完整桌面：先滑出文件名菜单（与导入模式菜单同款），确认后才写文件；hidden 不占 chip 位
@@ -631,6 +780,14 @@ module.exports = {
   closeExportPanel: closeExportPanel,
   confirmExport: confirmExport,
   finishExportInput: finishExportInput,
+  // 恢复/导入流水线：供测试直接调用的内部函数
+  doRestore: doRestore,
+  closeRestorePanel: closeRestorePanel,
+  pickRestore: pickRestore,
+  // 通用确认面板：填参/执行/关闭供测试直接调用
+  openResetConfirm: openResetConfirm,
+  performReset: performReset,
+  closeConfirmPanel: closeConfirmPanel,
   // 导入流水线：供测试直接调用的内部函数（行为由 doImport 编排）
   doImport: doImport,
   pickAndReadFile: pickAndReadFile,

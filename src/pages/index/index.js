@@ -225,6 +225,18 @@ Page({
     exportTargetsValid: true,
     // 导入模式：滑出面板，顶部说明「导入前会自动备份」
     importPanel: false,
+    // 通用确认面板：重置 / 恢复二次确认 / 图标删除三处共用，按 confirmKind 分发
+    confirmPanel: false,
+    confirmKind: '',
+    confirmTitle: '',
+    confirmContent: '',
+    confirmOkText: '确认',
+    confirmCancelText: '取消',
+    confirmDanger: false,
+    // 恢复备份列表：复用通用底部滑出面板
+    restorePanel: false,
+    restoreItems: [],
+    restorePickIndex: -1,
     // 内置功能操作入口（由 Feature actions 驱动，onLoad 时填充）
     featureActions: [],
     // 主题选项行（由 Feature settingsRows 驱动，type=choice 且 group=theme）
@@ -864,40 +876,47 @@ Page({
     });
   },
 
+  // 重置入口：填通用确认面板参数（原系统 wx.showModal 正文居中，无法满足左对齐）
   resetLayout() {
-    const that = this;
-    wx.showModal({
-      title: '重置',
-      content: '将按出厂配置重建全部桌面与程序坞，当前布局会被替换。重置前会自动备份，可在「恢复」中回退。确定继续吗？',
-      confirmText: '重置',
-      cancelText: '取消',
-      success(res) {
-        if (res.confirm) {
-          // R2：不再依赖 apps.js 的默认清单，改由出厂配置 reset 全量重建；
-          // storage.resetToManifest 会在重建前自动留一份备份快照。
-          const state = that._state || storage.loadState();
-          const saved = storage.resetToManifest(state);
-          if (!saved) {
-            wx.showToast({ title: '出厂配置有误，已取消', icon: 'none' });
-            return;
-          }
-          that.setData({ editing: false, folderEditing: false });
-          that.reloadFromStorage();
-        }
-      }
-    });
+    const action = features.getAction('backup', 'resetOpen');
+    if (action && typeof action.run === 'function') action.run(this);
   },
 
+  // 通用确认面板：确认 / 取消统一接线到 backup feature 的 hidden action，按 confirmKind 分发
+  onConfirmOk() {
+    const action = features.getAction('backup', 'confirmOk');
+    if (action && typeof action.run === 'function') action.run(this);
+  },
+  onConfirmCancel() {
+    const action = features.getAction('backup', 'confirmCancel');
+    if (action && typeof action.run === 'function') action.run(this);
+  },
+
+  // 恢复备份列表：页面把选中 index 交给 hidden action，二次确认仍在 feature 内
+  onRestorePick(e) {
+    const index = Number(e && e.currentTarget && e.currentTarget.dataset.index);
+    this.setData({ restorePickIndex: isNaN(index) ? -1 : index }, () => {
+      const action = features.getAction('backup', 'restorePick');
+      if (action && typeof action.run === 'function') action.run(this);
+    });
+  },
+  onRestoreCancel() {
+    const action = features.getAction('backup', 'restoreCancel');
+    if (action && typeof action.run === 'function') action.run(this);
+  },
+
+  // 图标删除确认：填通用确认面板参数，确认回调暂存页面，由 confirmOk 按 kind 触发
   confirmDelete(name, onConfirm) {
     const label = name || '该图标';
-    wx.showModal({
-      title: '删除',
-      content: '确认删除「' + label + '」吗？',
-      confirmText: '删除',
-      confirmColor: '#C0695B',
-      success(res) {
-        if (res.confirm) onConfirm();
-      }
+    this._confirmHandler = onConfirm;
+    this.setData({
+      confirmPanel: true,
+      confirmKind: 'delete',
+      confirmTitle: '删除',
+      confirmContent: '确认删除「' + label + '」吗？',
+      confirmOkText: '删除',
+      confirmCancelText: '取消',
+      confirmDanger: true
     });
   },
 

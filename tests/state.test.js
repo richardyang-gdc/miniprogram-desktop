@@ -3681,17 +3681,20 @@ test('删除确认：文案为「图标名」，用直角引号包住，空名�
   }
   assert.ok(cfg && typeof cfg.confirmDelete === 'function', '捕获到首页 Page 配置');
 
-  const oldModal = global.wx.showModal;
-  let seen = null;
-  global.wx.showModal = function (o) { seen = o; };
-  try {
-    cfg.confirmDelete.call({}, '天气', function () {});
-    assert.strictEqual(seen.content, '确认删除「天气」吗？', '图标名用直角引号包住');
-    cfg.confirmDelete.call({}, '', function () {});
-    assert.strictEqual(seen.content, '确认删除「该图标」吗？', '空名回退，不出现空引号');
-  } finally {
-    global.wx.showModal = oldModal;
+  // 删除确认改用通用 confirm-sheet：填面板参数，不再直接 wx.showModal
+  function mkPage() {
+    return { data: {}, _confirmHandler: null, setData: function (o) { Object.assign(this.data, o); } };
   }
+  const p1 = mkPage();
+  cfg.confirmDelete.call(p1, '天气', function () {});
+  assert.strictEqual(p1.data.confirmKind, 'delete', '删除场景填 confirmKind');
+  assert.strictEqual(p1.data.confirmTitle, '删除');
+  assert.strictEqual(p1.data.confirmContent, '确认删除「天气」吗？', '图标名用直角引号包住');
+  assert.strictEqual(p1.data.confirmDanger, true, '删除为危险操作，确认按钮红色');
+  assert.strictEqual(typeof p1._confirmHandler, 'function', '确认回调暂存页面');
+  const p2 = mkPage();
+  cfg.confirmDelete.call(p2, '', function () {});
+  assert.strictEqual(p2.data.confirmContent, '确认删除「该图标」吗？', '空名回退，不出现空引号');
 });
 
 test('设置面板文案：布局互传改桌面分享，导出按钮改分享', function () {
@@ -3794,13 +3797,15 @@ test('用户可见文案统一：Dock 改为程序坞', function () {
   ];
   const backup = fs.readFileSync('src/features/backup.js', 'utf8');
   const page = fs.readFileSync('src/pages/index/index.js', 'utf8');
+  const wxml = fs.readFileSync('src/pages/index/index.wxml', 'utf8');
   const storage = fs.readFileSync('src/services/storage.js', 'utf8');
   const importer = fs.readFileSync('src/services/layout-import.js', 'utf8');
   const manifest = fs.readFileSync('src/model/manifest.js', 'utf8');
   assert.ok(backup.indexOf('全部桌面、程序坞与设置') > -1 && backup.indexOf('全部桌面、Dock 与设置') === -1,
     '恢复确认框使用程序坞');
-  assert.ok(page.indexOf('全部桌面与程序坞') > -1 && page.indexOf('全部桌面与 Dock') === -1,
-    '重置确认框使用程序坞');
+  assert.ok(backup.indexOf('全部桌面与程序坞') > -1 && backup.indexOf('全部桌面与 Dock') === -1 &&
+    wxml.indexOf('全部桌面与 Dock') === -1 && page.indexOf('全部桌面与 Dock') === -1,
+    '重置确认面板使用程序坞（文案已移入通用面板填参）');
   assert.ok(storage.indexOf('配置缺少桌面或程序坞数据') > -1 && storage.indexOf('桌面或 Dock 数据') === -1,
     '存储层导入失败提示使用程序坞');
   assert.ok(importer.indexOf('配置缺少桌面或程序坞数据') > -1 && importer.indexOf('桌面或 Dock 数据') === -1,
@@ -3956,6 +3961,256 @@ test('程序坞替换数据层：新图标进 Dock，原图标追加桌面，设
   assert.ok(wxml.indexOf('dockReplaceIndex === index && dragging') > -1, '目标格应绑定按压态 class');
   assert.ok(wxss.indexOf('.dock-replace-target .dock-icon') > -1 &&
     wxss.indexOf('inset 0 8rpx 16rpx rgba(0, 0, 0, 0.28)') > -1, '按压态应有内凹阴影');
+});
+
+test('备份成功 toast：显示已循环覆盖备份(x/5)，设置面板无冗余小字', function () {
+  const fs = require('fs');
+  const wxml = fs.readFileSync('src/pages/index/index.wxml', 'utf8');
+  const wxss = fs.readFileSync('src/pages/index/index.wxss', 'utf8');
+  const backupJs = fs.readFileSync('src/features/backup.js', 'utf8');
+  assert.ok(/title: '已循环覆盖备份\(' \+ nextBackup\.snapshots\.length \+ '\/' \+ MAX_SNAPSHOTS \+ '\)'/.test(backupJs),
+    '备份成功 toast 文案为「已循环覆盖备份(x/5)」');
+  assert.strictEqual(wxml.indexOf('setting-tip'), -1, 'WXML 不应残留说明小字');
+  assert.strictEqual(wxss.indexOf('.setting-tip'), -1, 'WXSS 不应残留说明小字样式');
+});
+
+test('主题注册表：单一数据源驱动 settingsRows / normalize / 背景色', function () {
+  const fs = require('fs');
+  const cfg = require('../src/config/themes.js');
+  const themeFeature = require('../src/features/theme.js');
+  assert.deepStrictEqual(cfg.THEMES.map(function (t) { return t.value; }), ['dark', 'light'], '注册表含深色/浅色');
+  assert.strictEqual(cfg.normalize('light'), 'light');
+  assert.strictEqual(cfg.normalize('dark'), 'dark');
+  assert.strictEqual(cfg.normalize('unknown'), cfg.DEFAULT, '非法值回退默认主题');
+  assert.ok(cfg.get('light').bg.backgroundColor === '#F6F3ED' &&
+    cfg.get('dark').bg.backgroundColorTop === '#23252B', '背景色由注册表提供');
+  const rows = themeFeature.settingsRows.map(function (r) { return r.value; });
+  assert.deepStrictEqual(rows, ['dark', 'light'], 'settingsRows 由注册表生成');
+  themeFeature.settingsRows.forEach(function (r) { assert.strictEqual(typeof r.apply, 'function'); });
+  const themeJs = fs.readFileSync('src/features/theme.js', 'utf8');
+  const storageJs = fs.readFileSync('src/services/storage.js', 'utf8');
+  assert.ok(themeJs.indexOf("value === 'light' ? 'light' : 'dark'") === -1 &&
+    storageJs.indexOf("=== 'light' ? 'light' : 'dark'") === -1, 'theme/storage 不再写死二值判断');
+  assert.ok(themeJs.indexOf('themesConfig.normalize') > -1 &&
+    storageJs.indexOf('themesConfig.normalize') > -1, '校验统一走注册表');
+});
+
+test('主题 class 透传：页面根与 bottom-sheet 按 theme 值拼 class，可扩展新主题', function () {
+  const fs = require('fs');
+  const wxml = fs.readFileSync('src/pages/index/index.wxml', 'utf8');
+  const compWxml = fs.readFileSync('src/components/bottom-sheet/index.wxml', 'utf8');
+  const compWxss = fs.readFileSync('src/components/bottom-sheet/index.wxss', 'utf8');
+  assert.ok(/class="screen theme-\{\{theme\}\}"/.test(wxml), '页面根按 theme 值拼 class');
+  assert.ok(wxml.indexOf("theme === 'light' ? 'theme-light'") === -1, '页面根不再写死二值判断');
+  assert.ok(/sheet-\{\{theme\}\}/.test(compWxml), '组件按 theme 值拼 class');
+  assert.ok(compWxml.indexOf("theme === 'light' ? 'sheet-light'") === -1, '组件不再写死二值判断');
+  assert.ok(compWxss.indexOf('.sheet-dark .sheet-mask') > -1 &&
+    compWxss.indexOf('.sheet-light .sheet-panel') > -1, '深浅主题外观规则就位');
+});
+
+test('重置确认：三处共用通用 confirm-sheet 面板，正文左对齐、标题居中，执行走 hidden action', function () {
+  const fs = require('fs');
+  const registry = require('../src/registry/features.js');
+  const wxml = fs.readFileSync('src/pages/index/index.wxml', 'utf8');
+  const compWxml = fs.readFileSync('src/components/confirm-sheet/index.wxml', 'utf8');
+  const compWxss = fs.readFileSync('src/components/confirm-sheet/index.wxss', 'utf8');
+  const js = fs.readFileSync('src/pages/index/index.js', 'utf8');
+  assert.ok(/<confirm-sheet[\s\S]*?show="\{\{confirmPanel\}\}"[\s\S]*?\/>/.test(wxml),
+    '三处共用一个 confirm-sheet 实例');
+  assert.ok(/bind:confirm="onConfirmOk"/.test(wxml) && /bind:cancel="onConfirmCancel"/.test(wxml),
+    '确认/取消统一接线');
+  assert.ok(compWxml.indexOf('<bottom-sheet') > -1, 'confirm-sheet 内部复用 bottom-sheet 空壳');
+  assert.ok(/\.confirm-sheet-title\s*\{[^}]*text-align:\s*center/.test(compWxss), '标题居中');
+  assert.ok(/\.confirm-sheet-body\s*\{[^}]*text-align:\s*left/.test(compWxss), '正文左对齐');
+  assert.ok(compWxss.indexOf('.sheet-light .confirm-sheet-body') > -1, '浅色主题正文样式就位');
+  assert.ok(/confirmPanel: false/.test(js) && /onConfirmOk\(\)/.test(js) && /onConfirmCancel\(\)/.test(js),
+    '页面薄接线就位');
+  ['resetOpen', 'resetConfirm', 'resetCancel', 'confirmOk', 'confirmCancel'].forEach(function (id) {
+    const a = registry.getAction('backup', id);
+    assert.ok(a && a.hidden === true, id + ' 是 hidden action');
+  });
+  // 执行链：resetConfirm 仍走 storage.resetToManifest
+  const backupJs = fs.readFileSync('src/features/backup.js', 'utf8');
+  assert.ok(backupJs.indexOf('storage.resetToManifest(state)') > -1, '重置执行仍走原重建链');
+});
+
+test('恢复备份列表：复用 bottom-sheet 面板，选中走二次确认，取消静默', function () {
+  const fs = require('fs');
+  const registry = require('../src/registry/features.js');
+  const backupFeature = require('../src/features/backup.js');
+  const wxml = fs.readFileSync('src/pages/index/index.wxml', 'utf8');
+  const js = fs.readFileSync('src/pages/index/index.js', 'utf8');
+  const backupJs = fs.readFileSync('src/features/backup.js', 'utf8');
+  assert.ok(/<bottom-sheet show="\{\{restorePanel\}\}" theme="\{\{theme\}\}" bind:close="onRestoreCancel">/.test(wxml),
+    '恢复列表复用通用底部面板');
+  const panel = wxml.slice(wxml.indexOf('<bottom-sheet show="{{restorePanel}}"'));
+  assert.ok(/wx:for="\{\{restoreItems\}\}"[^>]*catchtap="onRestorePick"/.test(panel), '备份列表由数据驱动渲染');
+  assert.ok(/catchtap="onRestoreCancel">取消/.test(panel), '取消按钮就位');
+  assert.ok(/restorePanel: false/.test(js) && /onRestorePick\(e\)/.test(js) && /onRestoreCancel\(\)/.test(js),
+    '页面薄接线就位');
+  ['restorePick', 'restoreCancel'].forEach(function (id) {
+    const a = registry.getAction('backup', id);
+    assert.ok(a && a.hidden === true, id + ' 是 hidden action');
+  });
+  // 真实页面路径走面板，不再直接弹系统菜单
+  let actionSheetCalled = false;
+  const oldSheet = global.wx.showActionSheet;
+  try {
+    global.wx.showActionSheet = function () { actionSheetCalled = true; };
+    const page = {
+      data: {},
+      _state: { features: { backup: backupFeature.addSnapshot({}, Date.now()) } },
+      setData: function (o) { Object.assign(this.data, o); }
+    };
+    backupFeature.doRestore(page);
+    assert.strictEqual(page.data.restorePanel, true, '有页面上下文时滑出面板');
+    assert.ok(Array.isArray(page.data.restoreItems) && page.data.restoreItems.length === 1, '列表项进入页面 data');
+    assert.strictEqual(actionSheetCalled, false, '真实页面不再弹系统菜单');
+  } finally {
+    global.wx.showActionSheet = oldSheet;
+  }
+  assert.ok(backupJs.indexOf('confirmRestore') > -1 &&
+    backupJs.indexOf('confirmText: \'恢复\'') > -1, '选中后仍走二次确认');
+});
+
+test('通用确认面板：一个组件类三处复用，参数化标题/内容/按钮，confirmKind 分发', function () {
+  const fs = require('fs');
+  const registry = require('../src/registry/features.js');
+  const backupFeature = require('../src/features/backup.js');
+  const compJs = fs.readFileSync('src/components/confirm-sheet/index.js', 'utf8');
+  const compWxml = fs.readFileSync('src/components/confirm-sheet/index.wxml', 'utf8');
+  const pageJson = JSON.parse(fs.readFileSync('src/pages/index/index.json', 'utf8'));
+  const wxml = fs.readFileSync('src/pages/index/index.wxml', 'utf8');
+
+  // 组件对外参数齐全
+  ['show', 'theme', 'maskClosable', 'title', 'content', 'confirmText', 'cancelText', 'showConfirm', 'showCancel', 'danger']
+    .forEach(function (p) {
+      assert.ok(new RegExp(p + ':\\s*\\{').test(compJs), '组件暴露参数 ' + p);
+    });
+  assert.ok(/triggerEvent\('confirm'\)/.test(compJs) && /triggerEvent\('cancel'\)/.test(compJs),
+    '组件只抛 confirm/cancel 事件，不含业务');
+  assert.ok(/showCancel \|\| !showConfirm/.test(compWxml) && /showConfirm \|\| !showCancel/.test(compWxml),
+    '支持仅单个确认或单个取消按钮');
+  assert.ok(pageJson.usingComponents['confirm-sheet'], '页面注册了 confirm-sheet 组件');
+  assert.strictEqual((wxml.match(/<confirm-sheet[\s>]/g) || []).length, 1,
+    '页面只有一个 confirm-sheet 实例，三处确认共用');
+
+  function mkPage(kind) {
+    return {
+      data: { confirmKind: kind },
+      _state: null,
+      _confirmHandler: null,
+      called: false,
+      setData: function (o) { Object.assign(this.data, o); }
+    };
+  }
+
+  // 删除场景：confirmOk 触发页面暂存的回调，并收起面板
+  let deleted = false;
+  const delPage = mkPage('delete');
+  delPage._confirmHandler = function () { deleted = true; };
+  registry.getAction('backup', 'confirmOk').run(delPage);
+  assert.strictEqual(deleted, true, '删除确认触发回调');
+  assert.strictEqual(delPage.data.confirmPanel, false, '确认后收起面板');
+  assert.strictEqual(delPage._confirmHandler, null, '回调执行后清空');
+
+  // 取消场景：三个场景共用 closeConfirmPanel，清 kind 且收起
+  const cancelPage = mkPage('reset');
+  cancelPage.data.confirmPanel = true;
+  registry.getAction('backup', 'confirmCancel').run(cancelPage);
+  assert.strictEqual(cancelPage.data.confirmPanel, false, '取消收起面板');
+  assert.strictEqual(cancelPage.data.confirmKind, '', '取消清空 confirmKind');
+
+  // 重置场景：openResetConfirm 填参完整，performReset 仍走恢复出厂链
+  const resetPage = mkPage('');
+  backupFeature.openResetConfirm(resetPage);
+  assert.strictEqual(resetPage.data.confirmKind, 'reset');
+  assert.strictEqual(resetPage.data.confirmTitle, '重置');
+  assert.strictEqual(resetPage.data.confirmOkText, '重置');
+  assert.ok(resetPage.data.confirmContent.indexOf('全部桌面与程序坞') > -1, '重置正文使用程序坞');
+  assert.strictEqual(typeof backupFeature.performReset, 'function', '重置执行函数可独立测试');
+});
+
+test('通用确认面板：恢复二次确认选中走 confirmKind=restore，确认后仍 applyRestore', function () {
+  const fs = require('fs');
+  const registry = require('../src/registry/features.js');
+  const backupFeature = require('../src/features/backup.js');
+  const backupJs = fs.readFileSync('src/features/backup.js', 'utf8');
+  assert.ok(/confirmKind:\s*'restore'/.test(backupJs), 'confirmRestore 填 confirmKind=restore');
+  assert.ok(/confirmOkText:\s*'恢复'/.test(backupJs), '确认按钮文案为恢复');
+
+  // 有页面上下文：选中备份 → 二次确认面板填参 → confirmOk 执行
+  const snapshots = backupFeature.addSnapshot({}, Date.now()).snapshots;
+  const page = {
+    data: { confirmKind: '' },
+    _state: { features: { backup: { snapshots: snapshots } } },
+    restored: false,
+    setData: function (o) { Object.assign(this.data, o); },
+    reloadFromStorage: function () { this.restored = true; },
+    showToast: function () {}
+  };
+  const oldToast = global.wx.showToast;
+  const oldModal = global.wx.showModal;
+  let applyRestoreEntered = false;
+  global.wx.showToast = function () {};
+  // 测试快照内容极简，importState 会判失败并弹「恢复失败」——以此证明确实进入了 applyRestore
+  global.wx.showModal = function (o) {
+    if (o.title === '恢复失败') applyRestoreEntered = true;
+  };
+  try {
+    backupFeature.doRestore(page);
+    assert.strictEqual(page.data.restorePanel, true, '先滑出备份列表');
+    page.data.restorePickIndex = 0;
+    registry.getAction('backup', 'restorePick').run(page);
+    assert.strictEqual(page.data.confirmPanel, true, '选中后走通用二次确认面板');
+    assert.strictEqual(page.data.confirmKind, 'restore');
+    assert.strictEqual(page.data.restorePanel, false, '列表收起');
+    registry.getAction('backup', 'confirmOk').run(page);
+    assert.strictEqual(page.data.confirmPanel, false, '确认后收起通用面板');
+    assert.strictEqual(page.data.confirmKind, '');
+    assert.strictEqual(applyRestoreEntered, true, '确认后分发到 applyRestore');
+  } finally {
+    global.wx.showToast = oldToast;
+    global.wx.showModal = oldModal;
+  }
+});
+
+test('所有滑窗点遮罩可取消：四面板均无 mask-closable=false，确认面板遮罩走 cancel 链', function () {
+  const fs = require('fs');
+  const wxml = fs.readFileSync('src/pages/index/index.wxml', 'utf8');
+  const compWxml = fs.readFileSync('src/components/confirm-sheet/index.wxml', 'utf8');
+  const shellJs = fs.readFileSync('src/components/bottom-sheet/index.js', 'utf8');
+  const compJs = fs.readFileSync('src/components/confirm-sheet/index.js', 'utf8');
+
+  assert.strictEqual(wxml.indexOf('mask-closable="{{false}}"'), -1, '页面没有任何面板禁用点遮罩取消');
+  assert.ok(/maskClosable:\s*\{\s*type:\s*Boolean,\s*value:\s*true\s*\}/.test(shellJs),
+    'bottom-sheet 默认 maskClosable=true');
+  assert.ok(/maskClosable:\s*\{\s*type:\s*Boolean,\s*value:\s*true\s*\}/.test(compJs),
+    'confirm-sheet 默认 maskClosable=true');
+  assert.ok(/mask-closable="\{\{maskClosable\}\}"/.test(compWxml), 'confirm-sheet 透传遮罩开关到空壳');
+  assert.ok(/onShellClose[\s\S]*triggerEvent\('cancel'\)/.test(compJs), '点遮罩触发 cancel 事件');
+  assert.ok(/bind:cancel="onConfirmCancel"/.test(wxml), '确认面板取消接线到 confirmCancel');
+});
+
+test('恢复列表面板标题：文案「选择要恢复的备份」，居中风格与确认面板标题一致', function () {
+  const fs = require('fs');
+  const wxml = fs.readFileSync('src/pages/index/index.wxml', 'utf8');
+  const wxss = fs.readFileSync('src/pages/index/index.wxss', 'utf8');
+  const compWxss = fs.readFileSync('src/components/confirm-sheet/index.wxss', 'utf8');
+  const restorePanel = wxml.slice(wxml.indexOf('<bottom-sheet show="{{restorePanel}}"'),
+    wxml.indexOf('</bottom-sheet>', wxml.indexOf('<bottom-sheet show="{{restorePanel}}"')));
+  assert.ok(restorePanel.indexOf('<view class="restore-sheet-title">选择要恢复的备份</view>') > -1,
+    '恢复列表标题文案就位');
+  assert.strictEqual(restorePanel.indexOf('恢复备份</view>'), -1, '不再用旧的裸文本标题');
+  assert.ok(/\.restore-sheet-title\s*\{[^}]*text-align:\s*center[^}]*font-size:\s*32rpx[^}]*font-weight:\s*600/.test(wxss),
+    '标题居中、字号字重与确认面板一致');
+  assert.ok(wxss.indexOf('.screen.theme-light .restore-sheet-title') > -1, '浅色主题标题样式就位');
+  const confirmTitleBlock = compWxss.slice(compWxss.indexOf('.confirm-sheet-title {'),
+    compWxss.indexOf('}', compWxss.indexOf('.confirm-sheet-title {')));
+  assert.ok(confirmTitleBlock.indexOf('text-align: center') > -1 &&
+    confirmTitleBlock.indexOf('font-size: 32rpx') > -1 &&
+    confirmTitleBlock.indexOf('font-weight: 600') > -1,
+    '与确认面板标题样式同款');
 });
 
 console.log('\n汇总: PASS=' + passed + '  SKIP=' + skipped + '  FAIL=' + failed);

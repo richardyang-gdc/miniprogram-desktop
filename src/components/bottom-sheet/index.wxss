@@ -48,6 +48,11 @@
   transition: visibility 0s linear 0.3s;
 }
 
+/* 主题外观：按 theme 值拼 class，新增主题只需加一组 .sheet-<值> 规则 */
+.sheet-dark .sheet-mask {
+  background: rgba(0, 0, 0, 0.46);
+}
+
 .sheet-light .sheet-mask {
   background: rgba(0, 0, 0, 0.35);
 }

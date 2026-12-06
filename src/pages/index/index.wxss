@@ -1521,3 +1521,16 @@
 .screen.theme-light .import-sheet-cancel {
   color: rgba(60, 60, 67, 0.75);
 }
+
+/* ---------- 恢复列表面板标题：与 confirm-sheet 标题同款居中风格 ---------- */
+.restore-sheet-title {
+  padding: 36rpx 48rpx 12rpx;
+  text-align: center;
+  font-size: 32rpx;
+  font-weight: 600;
+  color: #F2F2F5;
+}
+
+.screen.theme-light .restore-sheet-title {
+  color: #1C1C1E;
+}

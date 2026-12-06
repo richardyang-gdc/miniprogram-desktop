@@ -55,4 +55,12 @@
 - `wx.shareFileMessage`（基础库 2.16.1）：转发本地文件到聊天，仍弹现有「选择聊天」面板；用户取消静默。
 - 导出/分享面板架构：两个选项（分享到聊天 / 备份到微信收藏）默认都勾，至少选一项确认才可用；文件名仍取输入框内容。页面只 setData 与勾选状态，执行统一走 `backup.js` hidden action，两个系统动作各自成功/失败并用状态闩汇总提示。
 - UI 选择控件统一约定（2026-12-06 用户确认）：主题设置、程序坞「显示应用名称」、分享窗口两个选项，一律用 `setting-chip / setting-chip-active / setting-chip-check` 胶囊 + 绿色 `✓`；不再使用自定义方形 checkbox 或微信原生 `<checkbox>`。多选语义（分享两项）和开关语义（程序坞）分别保留。
+
+## 底部滑出面板与主题可扩展（2026-12-06）
+
+- 通用底座 `src/components/bottom-sheet`：只做遮罩/上滑进出/上边缘圆角/贴底安全区/slot，页面只塞内容。直接使用者：导出命名、导入模式、恢复备份列表；确认类走下面的 `confirm-sheet`。新增面板一律复用，不要再写系统弹窗或自建外壳。
+- **通用确认组件 `src/components/confirm-sheet`（2026-12-06 新增）**：从 `bottom-sheet` 派生的第二层组件，内部嵌 `bottom-sheet` + 标题（居中）/正文（左对齐 `white-space:pre-line`）/按钮。对外参数 `show/theme/maskClosable/title/content/confirmText/cancelText/showConfirm/showCancel/danger`，只抛 `confirm`/`cancel` 两个事件，**不含任何业务**。页面**只有一个实例**，三处确认共用：重置（resetOpen 填参 confirmKind=reset）、恢复二次确认（confirmRestore 填参 confirmKind=restore）、图标删除（页面 confirmDelete 填参 confirmKind=delete + 回调存 `page._confirmHandler`）。逻辑在 `backup.js`：`confirmOk` hidden action 按 `confirmKind` 分发（delete→回调、restore→applyRestore、其余→performReset），`confirmCancel` 复用 `closeConfirmPanel` 清 kind 与暂存且收起；2026-12-06 14:17 起**所有滑窗统一点遮罩即取消**：confirm-sheet 也不再传 `mask-closable="{{false}}"`，走组件默认 `true`；点遮罩 → `onShellClose` → `cancel` 事件 → `onConfirmCancel` → `confirmCancel` 清暂存并收起，三个场景都不会误执行。以后新增确认场景：填一组 confirm* 参数 + 在 confirmOk 加一个 kind 分支即可，不用新建组件或弹窗。"是/否"用 `confirmText/cancelText` 改文案即可，单按钮用 `showConfirm/showCancel`。组件主题走自己的 `sheet-{{theme}}` 规则（样式隔离，页面 `.screen.theme-*` 进不到组件内），新增主题色要在本组件 wxss 也加一组 `.sheet-<值> .confirm-*`。
+- 三处确认/选择已从系统弹窗改为 `bottom-sheet`：① 重置确认（原 `wx.showModal`，正文左对齐 `.confirm-sheet-body`，执行走 hidden action `resetOpen/resetConfirm/resetCancel`，仍调 `storage.resetToManifest`）；② 恢复备份列表（原 `wx.showActionSheet`，hidden action `restorePick/restoreCancel`，选中后二次确认仍保留）；③ 增量/覆盖导入（本就是面板，代码链路正确，真机看到系统菜单多为旧码，重新出码即可）。页面只做薄接线，逻辑在 `backup.js`。
+- **主题可扩展单一数据源**：`src/config/themes.js` 注册表（value/label/swatchClass/bg）。`theme.js` 的 `settingsRows`/`applyThemeBg`/`set` 与 `storage.js` 三处 theme 校验全部走注册表 `normalize/get`，不再写死 `theme === 'light' ? ... : ...`。页面根 class 为 `screen theme-{{theme}}`，bottom-sheet 为 `sheet-{{theme}}`。**新增主题色只需**：注册表加一项 + `index.wxss` 加 `.screen.theme-<值>` 规则 + `bottom-sheet/index.wxss` 加 `.sheet-<值>` 规则，JS 逻辑不用改。
+- 无页面上下文（测试/非页面调用）时 `selectMode`/`doRestore` 保留原生菜单兜底，真实页面一律走面板；导出/备份 toast 文案仍短（长文案会被微信截断）。
 - 过审边界：官方公开写接口 + 用户主动勾选/确认，不触碰 3.2.1 诱导分享、3.1.6 仿微信功能、3.2.10 未授权转交；文案保持「备份到微信收藏」「分享到聊天」。

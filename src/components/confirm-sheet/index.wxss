@@ -1,0 +1,81 @@
+/* 通用确认面板内容：标题居中、正文左对齐；外壳样式由 bottom-sheet 提供 */
+.confirm-sheet-content {
+  width: 100%;
+}
+
+.confirm-sheet-title {
+  padding: 36rpx 48rpx 12rpx;
+  font-size: 32rpx;
+  font-weight: 600;
+  text-align: center;
+  color: #F2F2F5;
+}
+
+.confirm-sheet-body {
+  padding: 0 48rpx 32rpx;
+  font-size: 28rpx;
+  line-height: 1.6;
+  text-align: left;
+  white-space: pre-line;
+  color: rgba(238, 238, 243, 0.80);
+}
+
+.confirm-sheet-actions {
+  display: flex;
+  height: 100rpx;
+  border-top: 1rpx solid rgba(255, 255, 255, 0.10);
+}
+
+.confirm-sheet-btn {
+  flex: 1;
+  height: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 32rpx;
+  letter-spacing: 2rpx;
+  color: #F2F2F5;
+}
+
+.confirm-sheet-split {
+  border-right: 1rpx solid rgba(255, 255, 255, 0.10);
+}
+
+.confirm-sheet-cancel {
+  color: rgba(238, 238, 243, 0.72);
+}
+
+.confirm-sheet-danger {
+  color: #C0695B;
+}
+
+.confirm-sheet-btn-hover {
+  background: rgba(255, 255, 255, 0.08);
+}
+
+/* 主题外观：与 bottom-sheet 同一套 sheet-<值> class，新增主题只加一组规则 */
+.sheet-light .confirm-sheet-title,
+.sheet-light .confirm-sheet-btn {
+  color: #1C1C1E;
+}
+
+.sheet-light .confirm-sheet-body {
+  color: rgba(60, 60, 67, 0.80);
+}
+
+.sheet-light .confirm-sheet-cancel {
+  color: rgba(60, 60, 67, 0.72);
+}
+
+.sheet-light .confirm-sheet-danger {
+  color: #B4503F;
+}
+
+.sheet-light .confirm-sheet-actions,
+.sheet-light .confirm-sheet-split {
+  border-color: rgba(0, 0, 0, 0.10);
+}
+
+.sheet-light .confirm-sheet-btn-hover {
+  background: rgba(0, 0, 0, 0.06);
+}

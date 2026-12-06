@@ -3,6 +3,7 @@
   "navigationStyle": "custom",
   "backgroundColor": "#EAE6DD",
   "usingComponents": {
-    "bottom-sheet": "/components/bottom-sheet/index"
+    "bottom-sheet": "/components/bottom-sheet/index",
+    "confirm-sheet": "/components/confirm-sheet/index"
   }
 }

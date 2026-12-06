@@ -7,15 +7,12 @@
  */
 
 const storage = require('../services/storage.js');
+const themesConfig = require('../config/themes.js');
 
 function applyThemeBg(theme) {
-  const light = theme === 'light';
+  const bg = themesConfig.get(theme).bg;
   try {
-    wx.setBackgroundColor({
-      backgroundColor: light ? '#F6F3ED' : '#0E0F13',
-      backgroundColorTop: light ? '#F6F3ED' : '#23252B',
-      backgroundColorBottom: light ? '#F6F3ED' : '#0E0F13'
-    });
+    wx.setBackgroundColor(bg);
   } catch (e) {}
 }
 
@@ -29,7 +26,7 @@ function close(page) {
 
 // 由 WXML data-theme 驱动，row 只负责选择合法值并落盘，页面薄封装调用
 function set(page, value) {
-  const theme = value === 'light' ? 'light' : 'dark';
+  const theme = themesConfig.normalize(value);
   if (!page || theme === page.data.theme) return;
   const state = page._state || storage.loadState();
   state.settings.theme = theme;
@@ -42,18 +39,12 @@ function set(page, value) {
   }
 }
 
-const settingsRows = [
-  {
-    id: 'theme-dark', type: 'choice', group: 'theme', order: 1,
-    value: 'dark', label: '深色', swatchClass: 'theme-swatch-dark',
-    apply: function (page) { set(page, 'dark'); }
-  },
-  {
-    id: 'theme-light', type: 'choice', group: 'theme', order: 2,
-    value: 'light', label: '浅色', swatchClass: 'theme-swatch-light',
-    apply: function (page) { set(page, 'light'); }
-  }
-];
+// choice 行由主题注册表生成；apply 回调统一走 set，新增主题色无需改本文件
+const settingsRows = themesConfig.settingsRows().map(function (row) {
+  return Object.assign({}, row, {
+    apply: function (page) { set(page, row.value); }
+  });
+});
 
 // openTheme 供系统图标（settings）点击时经注册表触发；hidden 避免渲染成面板按钮
 const actions = [
