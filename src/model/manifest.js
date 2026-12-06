@@ -120,7 +120,7 @@ function validate(raw) {
     }
     if (hasDock) {
       dockCount++;
-      if (dockCount > MAX_DOCK_ITEMS) return fail('Dock 图标数超过 ' + MAX_DOCK_ITEMS);
+      if (dockCount > MAX_DOCK_ITEMS) return fail('程序坞图标数超过 ' + MAX_DOCK_ITEMS);
       return { ok: true, placement: { type: 'dock' } };
     }
     return { ok: true, placement: { type: 'hidden' } };

@@ -214,9 +214,13 @@ Page({
     // 程序坞是否显示应用名称（默认不显示，存 state.settings.dockShowName）
     dockShowName: false,
     themePanel: false,
-    // 导出文件名：点「导出」后复用通用底部滑出面板，默认 wedeskbackup-YYMMDDhhmmss
+    // 导出/分享：点「分享」后复用通用底部滑出面板，默认 wedeskbackup-YYMMDDhhmmss
+    // 两个导出方式默认都勾选（分享保持原有行为、收藏为新增能力）；至少选一项确认才可用
     exportPanel: false,
     exportName: '',
+    exportShareChat: true,
+    exportSaveFavorite: true,
+    exportTargetsValid: true,
     // 导入模式：滑出面板，顶部说明「导入前会自动备份」
     importPanel: false,
     // 内置功能操作入口（由 Feature actions 驱动，onLoad 时填充）
@@ -831,7 +835,7 @@ Page({
     const that = this;
     wx.showModal({
       title: '重置',
-      content: '将按出厂配置重建全部桌面与 Dock，当前布局会被替换。重置前会自动备份，可在「恢复」中回退。确定继续吗？',
+      content: '将按出厂配置重建全部桌面与程序坞，当前布局会被替换。重置前会自动备份，可在「恢复」中回退。确定继续吗？',
       confirmText: '重置',
       cancelText: '取消',
       success(res) {
@@ -1472,6 +1476,18 @@ Page({
   // 导出文件名滑出菜单：输入只更新页面数据，确认/取消仍走注册表 hidden action
   onExportNameInput(e) {
     this.setData({ exportName: e.detail.value });
+  },
+  // 分享方式 chip 接线：与主题设置同款样式，页面只同步多选状态与确认可用性
+  onExportTargetToggle(e) {
+    const target = e && e.currentTarget && e.currentTarget.dataset.target;
+    if (target !== 'chat' && target !== 'favorite') return;
+    const share = target === 'chat' ? !this.data.exportShareChat : this.data.exportShareChat;
+    const favorite = target === 'favorite' ? !this.data.exportSaveFavorite : this.data.exportSaveFavorite;
+    this.setData({
+      exportShareChat: share,
+      exportSaveFavorite: favorite,
+      exportTargetsValid: share || favorite
+    });
   },
   onExportConfirm() {
     const action = features.getAction('backup', 'exportConfirm');

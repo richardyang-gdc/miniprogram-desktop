@@ -132,7 +132,7 @@ function doRestore(page) {
       if (!entry) return;
       wx.showModal({
         title: '恢复备份',
-        content: '将用 ' + entry.label + ' 的备份替换当前全部桌面、Dock 与设置（备份列表本身保留）。此操作不可撤销。',
+        content: '将用 ' + entry.label + ' 的备份替换当前全部桌面、程序坞与设置（备份列表本身保留）。此操作不可撤销。',
         confirmText: '恢复',
         cancelText: '取消',
         success: function (confirm) {
@@ -215,21 +215,45 @@ function buildExportText(state, assets) {
   return JSON.stringify(payload);
 }
 
+// 导出方式：页面 checkbox 的两个值经此归一化。无 targets 时保持历史行为（只分享），
+// 避免直接调用 hidden action 的旧代码被意外改成收藏。
+function normalizeExportTargets(targets) {
+  return {
+    share: !targets || targets.share !== false,
+    favorite: !!(targets && targets.favorite === true)
+  };
+}
+
 // 导出文件名滑出菜单：由 hidden action 驱动，页面只负责 setData；默认名每次点导出按当前时间生成。
+// 两个导出方式默认都勾选：分享维持原有行为，收藏是新增能力。
 function openExportPanel(page) {
   if (!page || typeof page.setData !== 'function') { doExport(page); return; }
-  page.setData({ exportPanel: true, exportName: defaultExportName(Date.now()) });
+  page.setData({
+    exportPanel: true,
+    exportName: defaultExportName(Date.now()),
+    exportShareChat: true,
+    exportSaveFavorite: true,
+    exportTargetsValid: true
+  });
 }
 
 function closeExportPanel(page) {
   if (page && typeof page.setData === 'function') page.setData({ exportPanel: false });
 }
 
-// 确认：读取输入框 → 收起滑出菜单 → 在点击调用栈内写文件并转发到聊天
+// 确认：读取输入框与勾选 → 至少选一种方式 → 收起滑出菜单 → 在点击调用栈内同步执行。
 function confirmExport(page) {
-  const raw = page && page.data ? page.data.exportName : '';
+  const data = page && page.data ? page.data : {};
+  const targets = normalizeExportTargets({
+    share: data.exportShareChat,
+    favorite: data.exportSaveFavorite
+  });
+  if (!targets.share && !targets.favorite) {
+    wx.showToast({ title: '请至少选择一种方式', icon: 'none' });
+    return; // 面板保持打开，用户可重新勾选
+  }
   closeExportPanel(page);
-  doExport(page, raw);
+  doExport(page, data.exportName, targets);
 }
 
 // 键盘「完成」：微信要求 shareFileMessage 必须来自 tap 点击态，confirm 事件不满足；
@@ -239,11 +263,19 @@ function finishExportInput() {
   wx.showToast({ title: '请点「确认」导出', icon: 'none' });
 }
 
-// 设置面板最后一行「导出」：命名确认后同步写本地文件，在点击调用栈内转发到聊天/文件传输助手。
-function doExport(page, customName) {
-  if (typeof wx.shareFileMessage !== 'function') {
+// 设置面板「分享」：命名确认后同步写本地文件，并在同一次点击的宏任务内调用
+// wx.addFileToFavorites（静默收藏）与 wx.shareFileMessage（弹已有聊天选择面板）。
+// 两者都要求点击态，不能放进 setTimeout 或真实异步回调后再调用。
+function doExport(page, customName, targets) {
+  const selected = normalizeExportTargets(targets);
+  let share = selected.share;
+  const favorite = selected.favorite;
+  if (!share && !favorite) return;
+
+  if (share && typeof wx.shareFileMessage !== 'function') {
     wx.showModal({ title: '暂不支持', content: '当前微信版本不支持转发文件，请升级微信后重试。', showCancel: false });
-    return;
+    if (!favorite) return;
+    share = false; // 分享不可用时仍尽力完成收藏
   }
   const dir = wx.env && wx.env.USER_DATA_PATH;
   if (!dir) {
@@ -265,19 +297,85 @@ function doExport(page, customName) {
     });
     return;
   }
-  wx.shareFileMessage({
-    filePath: filePath,
-    fileName: fileName,
-    success: function () {
-      const n = Object.keys(assets).length;
-      wx.showToast({ title: n ? '已导出（含' + n + '张图标）' : '已导出到聊天', icon: 'success' });
-    },
-    fail: function (err) {
-      const msg = (err && err.errMsg) || '';
-      if (msg.indexOf('cancel') > -1) return; // 用户取消选择聊天，静默
-      wx.showModal({ title: '导出提示', content: '文件已生成，但转发未成功，请重试。', showCancel: false });
+
+  // 两个系统动作各自独立成功/失败；用状态闩汇总结果，避免 toast 互相覆盖。
+  let favoriteStatus = favorite ? 'pending' : 'skip';
+  let favoriteMsg = '';
+  let shareStatus = share ? 'pending' : 'skip';
+
+  function finish() {
+    if (favoriteStatus === 'pending' || shareStatus === 'pending') return;
+    const n = Object.keys(assets).length;
+    const sharedOk = shareStatus === 'success';
+    const favoriteOk = favoriteStatus === 'success';
+    const sharedText = n ? '已导出（含' + n + '张图标）' : '已导出到聊天';
+
+    if (shareStatus === 'skip') {
+      if (favoriteOk) wx.showToast({ title: '已备份到微信收藏', icon: 'success' });
+      else if (favoriteStatus === 'fail') {
+        wx.showModal({ title: '备份失败', content: '备份到微信收藏未成功：' + favoriteMsg, showCancel: false });
+      }
+      return;
     }
-  });
+    if (shareStatus === 'cancel') {
+      if (favoriteOk) wx.showToast({ title: '已备份到微信收藏', icon: 'success' });
+      else if (favoriteStatus === 'fail') wx.showToast({ title: '备份到微信收藏未成功', icon: 'none' });
+      return; // 用户取消聊天选择，分享侧静默
+    }
+    if (sharedOk && favoriteOk) {
+      wx.showToast({ title: '已备份到微信收藏，' + sharedText, icon: 'success' });
+      return;
+    }
+    if (sharedOk && favoriteStatus === 'fail') {
+      wx.showToast({ title: '已导出到聊天，收藏未成功', icon: 'none' });
+      return;
+    }
+    if (sharedOk) {
+      wx.showToast({ title: sharedText, icon: 'success' });
+      return;
+    }
+    if (favoriteOk) {
+      wx.showModal({ title: '导出提示', content: '文件已备份到微信收藏，但转发未成功，请重试。', showCancel: false });
+      return;
+    }
+    if (favoriteStatus === 'fail') {
+      wx.showModal({ title: '导出提示', content: '文件已生成，但转发与备份到微信收藏均未成功，请重试。', showCancel: false });
+      return;
+    }
+    wx.showModal({ title: '导出提示', content: '文件已生成，但转发未成功，请重试。', showCancel: false });
+  }
+
+  // 收藏无系统面板：先同步调用，再调已有的分享面板；两者都在本次 tap 宏任务内。
+  if (favorite) {
+    if (typeof wx.addFileToFavorites === 'function') {
+      wx.addFileToFavorites({
+        filePath: filePath,
+        fileName: fileName,
+        success: function () { favoriteStatus = 'success'; finish(); },
+        fail: function (err) {
+          favoriteStatus = 'fail';
+          favoriteMsg = (err && err.errMsg) || '收藏失败';
+          finish();
+        }
+      });
+    } else {
+      favoriteStatus = 'fail';
+      favoriteMsg = '当前微信版本不支持备份到微信收藏';
+    }
+  }
+  if (share) {
+    wx.shareFileMessage({
+      filePath: filePath,
+      fileName: fileName,
+      success: function () { shareStatus = 'success'; finish(); },
+      fail: function (err) {
+        const msg = (err && err.errMsg) || '';
+        shareStatus = msg.indexOf('cancel') > -1 ? 'cancel' : 'fail';
+        finish();
+      }
+    });
+  }
+  finish(); // 处理同步回调或能力缺失
 }
 
 // ---------- 微信文件导入（阶段 2）----------
@@ -528,6 +626,7 @@ module.exports = {
   // 导出命名：纯函数 + hidden action 编排，供测试直接调用
   defaultExportName: defaultExportName,
   normalizeExportName: normalizeExportName,
+  normalizeExportTargets: normalizeExportTargets,
   openExportPanel: openExportPanel,
   closeExportPanel: closeExportPanel,
   confirmExport: confirmExport,

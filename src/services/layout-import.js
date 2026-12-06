@@ -52,7 +52,7 @@ function parseImportText(text) {
   }
   const incoming = payload.state;
   if (!Array.isArray(incoming.pages) || !Array.isArray(incoming.dock)) {
-    return { ok: false, error: '配置缺少桌面或 Dock 数据，导入已取消' };
+    return { ok: false, error: '配置缺少桌面或程序坞数据，导入已取消' };
   }
 
   const m = manifest.load();

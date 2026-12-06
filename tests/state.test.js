@@ -2754,6 +2754,12 @@ test('Dock 名称开关：WXML 条件渲染与 WXSS 高度自适应就位', func
   const wxss = fs.readFileSync(path.join(root, 'src/pages/index/index.wxss'), 'utf8');
   assert.strictEqual((wxml.match(/wx:if="{{dockShowName}}" class="dock-name"/g) || []).length, 2, 'Dock 两处名称都应条件渲染');
   assert.ok(wxml.indexOf('catchtap="toggleDockName"') > -1, '设置面板应有开关入口');
+  const dockRow = wxml.slice(wxml.indexOf('程序坞：'), wxml.indexOf('备份恢复：'));
+  assert.ok(dockRow.indexOf('class="setting-chip {{dockShowName ? \'setting-chip-active\' : \'\'}}"') > -1,
+    '程序坞开关改用主题设置 chip');
+  assert.ok(dockRow.indexOf('>✓</text>') > -1 && dockRow.indexOf('显示应用名称') > -1,
+    '选中打勾与文案保留');
+  assert.strictEqual(wxss.indexOf('.setting-checkbox'), -1, '旧方形 checkbox 样式已移除');
   assert.ok(/\.dock\s*\{[^}]*height:\s*auto/.test(wxss), 'Dock 高度应自适应');
 });
 
@@ -3409,9 +3415,17 @@ console.log('\n[粘贴链接自动提取名称]');
   });
 
   // === 导出命名：时间戳默认名 + 自定义名弹层 ===
-  function exportPage(name) {
+  function exportPage(name, targets) {
+    const share = !targets || targets.share !== false;
+    const favorite = !!(targets && targets.favorite === true);
     return {
-      data: { exportPanel: true, exportName: name },
+      data: {
+        exportPanel: true,
+        exportName: name,
+        exportShareChat: share,
+        exportSaveFavorite: favorite,
+        exportTargetsValid: share || favorite
+      },
       _state: st2([pageModel.create([it2('A', 'LA')], { name: 'D1' })]),
       setData: function (o) { Object.assign(this.data, o); }
     };
@@ -3439,6 +3453,9 @@ console.log('\n[粘贴链接自动提取名称]');
       featureRegistry.getAction('backup', 'exportLayout').run(page);
       assert.strictEqual(page.data.exportPanel, true);
       assert.ok(/^wedeskbackup-\d{12}$/.test(page.data.exportName));
+      assert.strictEqual(page.data.exportShareChat, true, '分享到聊天默认勾选，保持原行为');
+      assert.strictEqual(page.data.exportSaveFavorite, true, '备份到微信收藏默认勾选');
+      assert.strictEqual(page.data.exportTargetsValid, true, '默认至少选一项，确认可用');
       featureRegistry.getAction('backup', 'exportCancel').run(page);
       assert.strictEqual(page.data.exportPanel, false);
       assert.strictEqual(shared, 0, '取消不转发文件');
@@ -3513,6 +3530,73 @@ console.log('\n[粘贴链接自动提取名称]');
     assert.strictEqual(shared.fileName, 'abc.json');
   });
 
+  test('导出方式：归一化保持历史调用只分享，显式勾选才收藏', function () {
+    assert.deepStrictEqual(backupFeature.normalizeExportTargets(), { share: true, favorite: false });
+    assert.deepStrictEqual(backupFeature.normalizeExportTargets({ share: false, favorite: true }),
+      { share: false, favorite: true });
+    assert.deepStrictEqual(backupFeature.normalizeExportTargets({ share: false, favorite: false }),
+      { share: false, favorite: false });
+  });
+
+  test('导出方式：两项都勾选时同一次点击先静默收藏再分享，文件名仍取输入框', function () {
+    const page = exportPage('桌面分享', { share: true, favorite: true });
+    let written = null;
+    let favorite = null;
+    let shared = null;
+    let order = [];
+    withWx({
+      env: { USER_DATA_PATH: '/usr' },
+      getFileSystemManager: function () {
+        return { writeFileSync: function (p, text) { written = { path: p, text: text }; } };
+      },
+      addFileToFavorites: function (o) { favorite = o; order.push('favorite'); o.success(); },
+      shareFileMessage: function (o) { shared = o; order.push('share'); o.success(); },
+      showToast: function () {}
+    }, function () {
+      featureRegistry.getAction('backup', 'exportConfirm').run(page);
+    });
+    assert.strictEqual(order.join(','), 'favorite,share', '收藏静默先行，再弹已有的分享面板');
+    assert.ok(written && written.path.indexOf('/usr/桌面分享.json') > -1, '文件名仍来自输入框');
+    assert.strictEqual(page.data.exportName, '桌面分享', '输入框内容未被改写');
+    assert.strictEqual(favorite.fileName, '桌面分享.json', '收藏使用同一文件名');
+    assert.strictEqual(favorite.filePath, written.path, '收藏与分享共用同一份本地文件');
+    assert.strictEqual(shared.filePath, favorite.filePath);
+    assert.strictEqual(shared.fileName, favorite.fileName);
+    assert.strictEqual(JSON.parse(written.text).version, 4);
+  });
+
+  test('导出方式：只收藏不分享；两项都不选则确认无效且不写文件', function () {
+    const page = exportPage('只收藏', { share: false, favorite: true });
+    let favorite = null;
+    let shared = 0;
+    withWx({
+      env: { USER_DATA_PATH: '/usr' },
+      getFileSystemManager: function () { return { writeFileSync: function () {} }; },
+      addFileToFavorites: function (o) { favorite = o; o.success(); },
+      shareFileMessage: function () { shared++; },
+      showToast: function () {}
+    }, function () {
+      featureRegistry.getAction('backup', 'exportConfirm').run(page);
+    });
+    assert.ok(favorite, '只收藏时调用官方收藏接口');
+    assert.strictEqual(shared, 0, '只收藏时不弹分享面板');
+
+    const empty = exportPage('空选', { share: false, favorite: false });
+    let toast = null;
+    let written = 0;
+    withWx({
+      showToast: function (o) { toast = o; },
+      getFileSystemManager: function () { return { writeFileSync: function () { written++; } }; },
+      addFileToFavorites: function () { throw new Error('不应收藏'); },
+      shareFileMessage: function () { throw new Error('不应分享'); }
+    }, function () {
+      featureRegistry.getAction('backup', 'exportConfirm').run(empty);
+    });
+    assert.ok(toast && toast.title === '请至少选择一种方式', '至少选一项才有可用确认');
+    assert.strictEqual(written, 0, '未选中任何方式不写文件');
+    assert.strictEqual(empty.data.exportPanel, true, '面板保持打开供重新勾选');
+  });
+
   // === UI 接线静态断言 ===
   test('阶段2：importLayout action 注册为 hidden，getActions 不渲染', function () {
     const action = featureRegistry.getAction('backup', 'importLayout');
@@ -3553,9 +3637,10 @@ console.log('\n[粘贴链接自动提取名称]');
       exportSheet.indexOf('>文件名：</text>') < exportSheet.indexOf('class="export-sheet-input"'), '文件名标签在输入框前');
     const actions = exportSheet.slice(exportSheet.indexOf('class="export-sheet-actions"'));
     assert.ok(actions.indexOf('class="export-sheet-cancel"') > -1 &&
-      actions.indexOf('class="export-sheet-cancel"') < actions.indexOf('class="export-sheet-item"'), '按钮横向排列，左取消右确认');
-    assert.ok(/class="export-sheet-item"[^>]*catchtap="onExportConfirm">确认/.test(exportSheet) &&
-      /class="export-sheet-cancel"[^>]*catchtap="onExportCancel">取消/.test(exportSheet), '确认/取消按钮就位');
+      actions.indexOf('class="export-sheet-cancel"') < actions.indexOf('class="export-sheet-item '), '按钮横向排列，左取消右确认');
+    assert.ok(/catchtap="onExportConfirm"[^>]*>确认/.test(exportSheet) &&
+      /catchtap="onExportCancel"[^>]*>取消/.test(exportSheet), '确认/取消按钮就位');
+    assert.ok(exportSheet.indexOf('export-sheet-item-disabled') > -1, '未勾选任何方式时确认显示禁用态');
 
     assert.ok(compWxml.indexOf('<slot />') > -1, '组件提供内容插槽');
     assert.strictEqual(compWxml.indexOf('wx:if'), -1, '组件不用 wx:if 销毁节点，保证退出动画');
@@ -3639,6 +3724,90 @@ test('导入模式面板：选项上方说明「导入前会自动备份」，�
     const action = featureRegistry.getAction('backup', id);
     assert.ok(action && action.hidden === true, id + ' 是 hidden action');
   });
+});
+
+test('导出方式面板：两个选项与主题设置同款 chip，未选任一项时确认禁用', function () {
+  const fs = require('fs');
+  const wxml = fs.readFileSync('src/pages/index/index.wxml', 'utf8');
+  const wxss = fs.readFileSync('src/pages/index/index.wxss', 'utf8');
+  const js = fs.readFileSync('src/pages/index/index.js', 'utf8');
+  const panel = wxml.slice(wxml.indexOf('<bottom-sheet show="{{exportPanel}}"'), wxml.indexOf('<bottom-sheet show="{{importPanel}}"'));
+  assert.ok(panel.indexOf('<view class="export-sheet-targets">') > -1, '文件名下方是选项行');
+  assert.strictEqual(panel.indexOf('<checkbox'), -1, '不再使用原生 checkbox 组件');
+  assert.ok(panel.indexOf('class="export-sheet-input-row"') < panel.indexOf('class="export-sheet-targets"') &&
+    panel.indexOf('class="export-sheet-targets"') < panel.indexOf('class="export-sheet-actions"'),
+    '选项行位于文件名与按钮之间');
+  assert.strictEqual((panel.match(/class="setting-chip export-sheet-target/g) || []).length, 2,
+    '两个选项都复用主题设置 chip 外观');
+  assert.ok(panel.indexOf('exportShareChat ? \'setting-chip-active\' : \'\'') > -1 &&
+    panel.indexOf('exportSaveFavorite ? \'setting-chip-active\' : \'\'') > -1, '选中态与主题设置一致');
+  assert.ok(panel.indexOf('>分享到聊天</text>') > -1 && panel.indexOf('>备份到微信收藏</text>') > -1,
+    '两个选项文案保留');
+  assert.ok((panel.match(/class="setting-chip-check">✓<\/text>/g) || []).length === 2, '选中项显示绿色勾');
+  assert.ok(panel.indexOf('exportTargetsValid ? \'\' : \'export-sheet-item-disabled\'') > -1,
+    '确认按钮按勾选状态切换禁用样式');
+  assert.ok(wxss.indexOf('.export-sheet-targets') > -1 && wxss.indexOf('.export-sheet-target') > -1 &&
+    wxss.indexOf('.export-sheet-item-disabled') > -1 && wxss.indexOf('.setting-chip-active') > -1,
+    '面板内容与 chip 样式就位');
+  assert.strictEqual(wxss.indexOf('.setting-checkbox'), -1, '旧方形 checkbox 样式已统一移除');
+  assert.ok(/onExportTargetToggle\(e\)/.test(js) && /exportShareChat: true/.test(js) &&
+    /exportSaveFavorite: true/.test(js) && /exportTargetsValid: true/.test(js), '页面数据默认均勾选');
+
+  const oldPage = global.Page;
+  const oldGetApp = global.getApp;
+  let cfg = null;
+  global.Page = function (c) { cfg = c; };
+  global.getApp = function () { return { globalData: {} }; };
+  try {
+    const indexPath = require.resolve('../src/pages/index/index.js');
+    delete require.cache[indexPath];
+    require(indexPath);
+  } finally {
+    global.Page = oldPage;
+    global.getApp = oldGetApp;
+  }
+  assert.ok(cfg && typeof cfg.onExportTargetToggle === 'function', '页面捕获到 chip 接线');
+  const page = {
+    data: { exportShareChat: true, exportSaveFavorite: true, exportTargetsValid: true },
+    setData: function (o) { Object.assign(this.data, o); }
+  };
+  cfg.onExportTargetToggle.call(page, { currentTarget: { dataset: { target: 'chat' } } });
+  assert.strictEqual(page.data.exportShareChat, false);
+  assert.strictEqual(page.data.exportSaveFavorite, true);
+  assert.strictEqual(page.data.exportTargetsValid, true, '只收藏也可确认');
+  cfg.onExportTargetToggle.call(page, { currentTarget: { dataset: { target: 'favorite' } } });
+  assert.strictEqual(page.data.exportSaveFavorite, false);
+  assert.strictEqual(page.data.exportTargetsValid, false, '两项都不选时确认不可用');
+  cfg.onExportTargetToggle.call(page, { currentTarget: { dataset: { target: 'chat' } } });
+  assert.strictEqual(page.data.exportShareChat, true);
+  assert.strictEqual(page.data.exportTargetsValid, true, '再次点选恢复可用');
+});
+
+test('用户可见文案统一：Dock 改为程序坞', function () {
+  const fs = require('fs');
+  const files = [
+    'src/features/backup.js',
+    'src/pages/index/index.js',
+    'src/services/storage.js',
+    'src/services/layout-import.js',
+    'src/model/manifest.js'
+  ];
+  const backup = fs.readFileSync('src/features/backup.js', 'utf8');
+  const page = fs.readFileSync('src/pages/index/index.js', 'utf8');
+  const storage = fs.readFileSync('src/services/storage.js', 'utf8');
+  const importer = fs.readFileSync('src/services/layout-import.js', 'utf8');
+  const manifest = fs.readFileSync('src/model/manifest.js', 'utf8');
+  assert.ok(backup.indexOf('全部桌面、程序坞与设置') > -1 && backup.indexOf('全部桌面、Dock 与设置') === -1,
+    '恢复确认框使用程序坞');
+  assert.ok(page.indexOf('全部桌面与程序坞') > -1 && page.indexOf('全部桌面与 Dock') === -1,
+    '重置确认框使用程序坞');
+  assert.ok(storage.indexOf('配置缺少桌面或程序坞数据') > -1 && storage.indexOf('桌面或 Dock 数据') === -1,
+    '存储层导入失败提示使用程序坞');
+  assert.ok(importer.indexOf('配置缺少桌面或程序坞数据') > -1 && importer.indexOf('桌面或 Dock 数据') === -1,
+    '导入流水线失败提示使用程序坞');
+  assert.ok(manifest.indexOf('程序坞图标数超过') > -1 && manifest.indexOf('Dock 图标数超过') === -1,
+    '出厂配置校验提示使用程序坞');
+  assert.strictEqual(files.length, 5, '覆盖全部用户可见文案文件');
 });
 
 console.log('\n汇总: PASS=' + passed + '  SKIP=' + skipped + '  FAIL=' + failed);

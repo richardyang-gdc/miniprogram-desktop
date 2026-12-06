@@ -606,9 +606,33 @@
         catchtap="noop"
       />
     </view>
+    <view class="export-sheet-targets">
+      <view
+        class="setting-chip export-sheet-target {{exportShareChat ? 'setting-chip-active' : ''}}"
+        data-target="chat"
+        hover-class="setting-chip-hover"
+        catchtap="onExportTargetToggle"
+      >
+        <text class="setting-chip-name">分享到聊天</text>
+        <text wx:if="{{exportShareChat}}" class="setting-chip-check">✓</text>
+      </view>
+      <view
+        class="setting-chip export-sheet-target {{exportSaveFavorite ? 'setting-chip-active' : ''}}"
+        data-target="favorite"
+        hover-class="setting-chip-hover"
+        catchtap="onExportTargetToggle"
+      >
+        <text class="setting-chip-name">备份到微信收藏</text>
+        <text wx:if="{{exportSaveFavorite}}" class="setting-chip-check">✓</text>
+      </view>
+    </view>
     <view class="export-sheet-actions">
       <view class="export-sheet-cancel" hover-class="export-sheet-item-hover" catchtap="onExportCancel">取消</view>
-      <view class="export-sheet-item" hover-class="export-sheet-item-hover" catchtap="onExportConfirm">确认</view>
+      <view
+        class="export-sheet-item {{exportTargetsValid ? '' : 'export-sheet-item-disabled'}}"
+        hover-class="{{exportTargetsValid ? 'export-sheet-item-hover' : 'none'}}"
+        catchtap="onExportConfirm"
+      >确认</view>
     </view>
   </bottom-sheet>
 
@@ -643,11 +667,13 @@
       <view class="setting-row">
         <text class="setting-row-label">程序坞：</text>
         <view class="setting-options">
-          <view class="setting-toggle" hover-class="setting-chip-hover" catchtap="toggleDockName">
-            <view class="setting-checkbox {{dockShowName ? 'setting-checkbox-on' : ''}}">
-              <text wx:if="{{dockShowName}}" class="setting-check-mark">✓</text>
-            </view>
+          <view
+            class="setting-chip {{dockShowName ? 'setting-chip-active' : ''}}"
+            hover-class="setting-chip-hover"
+            catchtap="toggleDockName"
+          >
             <text class="setting-chip-name">显示应用名称</text>
+            <text wx:if="{{dockShowName}}" class="setting-chip-check">✓</text>
           </view>
         </view>
       </view>

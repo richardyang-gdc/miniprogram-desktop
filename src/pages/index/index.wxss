@@ -1251,41 +1251,6 @@
   color: #6FC29A;
   margin-left: 8rpx;
 }
-/* 程序坞名称开关：与设置胶囊同高，默认空框、选中打勾 */
-.setting-toggle {
-  display: flex;
-  flex-direction: row;
-  align-items: center;
-  height: 76rpx;
-  padding: 0 20rpx;
-  margin-right: 12rpx;
-  margin-bottom: 12rpx;
-  border-radius: 24rpx;
-  background: rgba(255, 255, 255, 0.08);
-  border: 2rpx solid transparent;
-  box-sizing: border-box;
-}
-.setting-checkbox {
-  width: 32rpx;
-  height: 32rpx;
-  margin-right: 12rpx;
-  border-radius: 8rpx;
-  border: 2rpx solid rgba(238, 238, 243, 0.55);
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  box-sizing: border-box;
-}
-.setting-checkbox-on {
-  background: rgba(111, 194, 154, 0.85);
-  border-color: rgba(111, 194, 154, 0.95);
-}
-.setting-check-mark {
-  font-size: 24rpx;
-  line-height: 1;
-  color: #FFFFFF;
-}
-
 /* ---------- 浅色主题：只覆盖配色，不动任何尺寸/布局 ---------- */
 .screen.theme-light {
   background: linear-gradient(165deg, #F6F3ED 0%, #ECE8E0 48%, #DEE4E0 100%);
@@ -1379,8 +1344,6 @@
   border-color: rgba(95, 150, 120, 0.7);
 }
 .screen.theme-light .setting-chip-hover { background: rgba(255, 255, 255, 0.95); }
-.screen.theme-light .setting-toggle { background: rgba(255, 255, 255, 0.55); }
-.screen.theme-light .setting-checkbox { border-color: rgba(90, 90, 98, 0.50); }
 .screen.theme-light .setting-chip-name { color: #333338; }
 .screen.theme-light .setting-chip-check { color: #5F9C7A; }
 .screen.theme-light .setting-row-label { color: #5A5A62; }
@@ -1420,6 +1383,20 @@
   color: rgba(238, 238, 243, 0.45);
 }
 
+/* 导出方式：复用主题设置同款 setting-chip 外观，这里只放一行容器 */
+.export-sheet-targets {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  flex-wrap: wrap;
+  padding: 24rpx 48rpx;
+  border-bottom: 1rpx solid rgba(255, 255, 255, 0.10);
+}
+
+.export-sheet-target {
+  margin-right: 12rpx;
+}
+
 .export-sheet-actions {
   display: flex;
   height: 100rpx;
@@ -1445,6 +1422,10 @@
   background: rgba(255, 255, 255, 0.08);
 }
 
+.export-sheet-item-disabled {
+  color: rgba(242, 242, 245, 0.35);
+}
+
 .screen.theme-light .export-sheet-input-row {
   border-bottom-color: rgba(0, 0, 0, 0.10);
 }
@@ -1462,6 +1443,10 @@
   color: #1C1C1E;
 }
 
+.screen.theme-light .export-sheet-targets {
+  border-bottom-color: rgba(0, 0, 0, 0.10);
+}
+
 .screen.theme-light .export-sheet-item,
 .screen.theme-light .export-sheet-cancel {
   color: #1C1C1E;
@@ -1473,6 +1458,10 @@
 
 .screen.theme-light .export-sheet-item-hover {
   background: rgba(0, 0, 0, 0.06);
+}
+
+.screen.theme-light .export-sheet-item-disabled {
+  color: rgba(60, 60, 67, 0.30);
 }
 
 /* ---------- 导入模式面板内容：外壳由 bottom-sheet 提供 ---------- */
