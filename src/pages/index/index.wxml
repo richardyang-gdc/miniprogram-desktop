@@ -644,7 +644,7 @@
     <view class="import-sheet-cancel" hover-class="export-sheet-item-hover" catchtap="onImportModeCancel">取消</view>
   </bottom-sheet>
 
-  <!-- 通用确认面板：重置 / 恢复二次确认 / 图标删除三处共用一个实例，参数由 confirmKind 决定 -->
+  <!-- 通用确认面板：重置 / 恢复二次确认 / 图标删除 / 未解锁提示 共用一个实例，参数由 confirmKind 决定 -->
   <confirm-sheet
     show="{{confirmPanel}}"
     theme="{{theme}}"
@@ -652,6 +652,8 @@
     content="{{confirmContent}}"
     confirmText="{{confirmOkText}}"
     cancelText="{{confirmCancelText}}"
+    showConfirm="{{confirmShowConfirm}}"
+    showCancel="{{confirmShowCancel}}"
     danger="{{confirmDanger}}"
     bind:confirm="onConfirmOk"
     bind:cancel="onConfirmCancel"
@@ -723,6 +725,36 @@
           </view>
         </view>
       </view>
+      <view class="setting-row">
+        <text class="setting-row-label">会员状态：</text>
+        <view class="setting-options">
+          <text wx:if="{{memberState === 'vip'}}" class="setting-chip-name">VIP</text>
+          <view wx:else class="setting-chip" hover-class="setting-chip-hover" catchtap="openActivation">
+            <text class="setting-chip-name">支持 / 激活</text>
+          </view>
+        </view>
+      </view>
     </view>
   </view>
+
+  <!-- 激活窗口（暗号载体）：外观与导出面板同款样式，输入暗号全等匹配 -->
+  <bottom-sheet show="{{activationPanel}}" theme="{{theme}}" bind:close="closeActivation">
+    <view class="export-sheet-input-row">
+      <text class="export-sheet-label">激活：</text>
+      <input
+        class="export-sheet-input"
+        value="{{activationInput}}"
+        placeholder="请输入"
+        placeholder-class="export-sheet-input-ph"
+        confirm-type="done"
+        bindinput="onActivationInput"
+        bindconfirm="confirmActivation"
+        catchtap="noop"
+      />
+    </view>
+    <view class="export-sheet-actions">
+      <view class="export-sheet-cancel" hover-class="export-sheet-item-hover" catchtap="closeActivation">取消</view>
+      <view class="export-sheet-item" hover-class="export-sheet-item-hover" catchtap="confirmActivation">确认</view>
+    </view>
+  </bottom-sheet>
 </view>

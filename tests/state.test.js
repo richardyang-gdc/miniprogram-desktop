@@ -383,12 +383,24 @@ test('阶段二：类型注册表覆盖 7 kind，未知 kind 显式注册空壳�
 });
 
 test('系统功能架构：注册表统一 launch 接口，minimalist_timer 不进新增、不可删除、清掉重建到桌面第一页', function () {
-  // 两条系统功能均已声明，行为接口统一为 launch(page,item)
-  assert.deepStrictEqual(systemFeatures.ids(), ['settings', 'minimalist_timer']);
+  // 系统功能均已声明，行为接口统一为 launch(page,item)
+  assert.deepStrictEqual(systemFeatures.ids(), ['settings', 'minimalist_timer', 'palette', 'idphoto', 'system_admin']);
   systemFeatures.all().forEach(function (f) {
     assert.strictEqual(typeof f.launch, 'function', f.id + ' 必须提供 launch 抽象接口');
     assert.strictEqual(f.restore, f.id === 'minimalist_timer' ? 'rebuild' : 'keep');
   });
+  // system_admin 默认隐藏：出厂配置未列出 → policy.visible=false；launch 跳系统管理页
+  const mCfg = require('../src/model/manifest.js').load();
+  assert.strictEqual(mCfg.systemPolicy.system_admin.visible, false, '普通用户 system_admin 应隐藏');
+  let adminNav = null;
+  const oldNav2 = global.wx.navigateTo;
+  global.wx.navigateTo = function (o) { adminNav = o; };
+  try {
+    systemFeatures.get('system_admin').launch(null, null);
+    assert.ok(adminNav && adminNav.url === '/pages/system-admin/index', 'system_admin 应跳系统管理页');
+  } finally {
+    global.wx.navigateTo = oldNav2;
+  }
   assert.strictEqual(systemFeatures.get('minimalist_timer').name, '极简定时', 'minimalist_timer 名称应为极简定时');
   assert.strictEqual(systemFeatures.get('minimalist_timer').icon, '/assets/icons/clock.jpg');
   assert.strictEqual(systemFeatures.isSystem('minimalist_timer'), true);
@@ -431,6 +443,116 @@ test('系统功能架构：注册表统一 launch 接口，minimalist_timer 不�
   // app.json 注册页面
   const appJson = JSON.parse(require('fs').readFileSync('/Users/Richard/Projects/miniprogram-manager/src/app.json', 'utf8'));
   assert.strictEqual(appJson.pages.indexOf('pages/minimalist_timer/index') > -1, true, 'app.json 应注册 minimalist_timer 页面');
+});
+
+test('系统管理隐藏图标：普通用户不可见，管理员本机标记后 loadState 补到桌面1且配置签名不变', function () {
+  const manifest = require('../src/model/manifest.js');
+  function hasAdminIcon(st) {
+    return (st.pages || []).some(function (p) {
+      return pageModel.itemsOf(p).some(function (it) { return it.id === 'system_admin'; });
+    }) || (st.dock || []).some(function (it) { return it.id === 'system_admin'; });
+  }
+  resetStore();
+  // 普通用户：无管理员标记 → system_admin 不出现
+  let st = storage.loadState();
+  assert.strictEqual(hasAdminIcon(st), false, '普通用户不应看到 system_admin 图标');
+  const sigBefore = manifest.load().signature;
+  // 管理员：写入本机标记 → loadState 后补到桌面第一页
+  global.wx.setStorageSync('pay_is_admin', true);
+  st = storage.loadState();
+  assert.strictEqual(hasAdminIcon(st), true, '管理员应看到 system_admin 图标');
+  let atPage0 = false;
+  const p0 = pageModel.itemsOf(st.pages[0]);
+  p0.forEach(function (it) { if (it.id === 'system_admin') atPage0 = true; });
+  assert.ok(atPage0, 'system_admin 应补到桌面第一页');
+  assert.strictEqual(st.pages[0] && p0.filter(function (it) { return it.id === 'system_admin'; }).length, 1, '全局只应有一个 system_admin');
+  // 配置签名不受影响（未改 desktop.init.js / 出厂配置）
+  assert.strictEqual(manifest.load().signature, sigBefore, '管理员显隐不应改变配置签名');
+  // 取消管理员标记：下次 loadState 图标被归一化删除
+  global.wx.removeStorageSync('pay_is_admin');
+  st = storage.loadState();
+  assert.strictEqual(hasAdminIcon(st), false, '取消标记后 system_admin 应消失');
+});
+
+test('功能上架显隐：所有用户（含管理员）一律按目录显隐，管理员无未上架特权', function () {
+  const manifest = require('../src/model/manifest.js');
+  function hasIcon(st, id) {
+    return (st.pages || []).some(function (p) {
+      return pageModel.itemsOf(p).some(function (it) { return it.id === id; });
+    }) || (st.dock || []).some(function (it) { return it.id === id; });
+  }
+
+  // 出厂基线：极简定时显示、两个测试图标隐藏（注册表有但未在 desktop.init.js 列出）
+  const mCfg = manifest.load();
+  assert.strictEqual(mCfg.systemPolicy.minimalist_timer.visible, true, '极简定时出厂应上架');
+  assert.strictEqual(mCfg.systemPolicy.palette.visible, false, '调色板出厂应下架');
+  assert.strictEqual(mCfg.systemPolicy.idphoto.visible, false, '证件照出厂应下架');
+
+  // launch 占位：点击弹「开发中...」，不加载页面
+  let toast = null;
+  const oldToast = global.wx.showToast;
+  global.wx.showToast = function (o) { toast = o; };
+  try {
+    systemFeatures.get('palette').launch(null, null);
+    assert.ok(toast && toast.title === '开发中...', '调色板点击应弹「开发中...」');
+    toast = null;
+    systemFeatures.get('idphoto').launch(null, null);
+    assert.ok(toast && toast.title === '开发中...', '证件照点击应弹「开发中...」');
+  } finally {
+    global.wx.showToast = oldToast;
+  }
+
+  // 构造老用户已有权威 state（fresh=false → sync 模式，不重建系统图标），
+  // 否则 full 模式会全量铺桌面覆盖 catalog 显隐（真实新用户首次安装无缓存，走出厂基线，不受影响）。
+  resetStore();
+  const seeded = storage.defaultState();
+  global.wx.setStorageSync('home_state_v3', seeded);
+  // 普通用户：按本机 catalog 显隐（目录由冷启动从云端同步）
+  global.wx.setStorageSync('pay_catalog_cache', [
+    { featureId: 'minimalist_timer', published: false },
+    { featureId: 'palette', published: true },
+    { featureId: 'idphoto', published: false }
+  ]);
+  let st = storage.loadState();
+  assert.strictEqual(hasIcon(st, 'minimalist_timer'), false, '普通用户：目录标记下架的极简定时应隐藏');
+  assert.strictEqual(hasIcon(st, 'palette'), true, '普通用户：目录标记上架的调色板应出现');
+  assert.strictEqual(hasIcon(st, 'idphoto'), false, '普通用户：未上架的证件照隐藏');
+
+  // 管理员：同样目录，显隐与普通用户完全一致（无「未上架额外可见」特权）
+  // —— 管理员要测试未上架功能，先把功能上架，再靠白名单会员身份使用
+  global.wx.setStorageSync('pay_is_admin', true);
+  st = storage.loadState();
+  assert.strictEqual(hasIcon(st, 'minimalist_timer'), false, '管理员：下架的极简定时也隐藏');
+  assert.strictEqual(hasIcon(st, 'palette'), true, '管理员：上架的调色板可见');
+  assert.strictEqual(hasIcon(st, 'idphoto'), false, '管理员：未上架的证件照也隐藏');
+  // 管理员身份仍保留唯一特权：system_admin 入口可见（否则停用自己后进不去管理页，死锁）
+  assert.strictEqual(
+    (st.pages || []).some(function (p) {
+      return pageModel.itemsOf(p).some(function (it) { return it.id === 'system_admin'; });
+    }) || (st.dock || []).some(function (it) { return it.id === 'system_admin'; }),
+    true, '管理员：system_admin 入口仍可见（唯一保留的特权）');
+  global.wx.removeStorageSync('pay_is_admin');
+
+  // 恢复上架极简定时 → 图标补回桌面（此时已无管理员标记）
+  global.wx.setStorageSync('pay_catalog_cache', [
+    { featureId: 'minimalist_timer', published: true },
+    { featureId: 'palette', published: true }
+  ]);
+  st = storage.loadState();
+  assert.strictEqual(hasIcon(st, 'minimalist_timer'), true, '普通用户：恢复上架后极简定时应补回');
+
+  // 目录缓存缺失 → 回退出厂基线（极简定时显、测试图标隐）
+  resetStore();
+  st = storage.loadState();
+  assert.strictEqual(hasIcon(st, 'minimalist_timer'), true, '无缓存：极简定时按出厂基线显示');
+  assert.strictEqual(hasIcon(st, 'palette'), false, '无缓存：调色板按出厂基线隐藏');
+
+  // 配置签名不受上架显隐影响（未改 desktop.init.js）
+  assert.strictEqual(manifest.load().signature, mCfg.signature, '上架显隐不应改变配置签名');
+
+  // 清理本机标记
+  global.wx.removeStorageSync('pay_is_admin');
+  global.wx.removeStorageSync('pay_catalog_cache');
 });
 
 test('系统功能架构：settings 的 keep 策略保留用户拖好的位置，不挪动', function () {
@@ -1436,10 +1558,12 @@ test('R1 回归：系统功能不再每次冷启动 rebuild 回第一页（发�
     p.items = itemsOf(p).filter(function (i) { return i.id !== 'minimalist_timer'; });
   });
   first.dock = first.dock.filter(function (i) { return i.id !== 'minimalist_timer'; });
-  first.pages[0].items.splice(1, 0, timer);
+  // 插入位置随当前页图标数取「中间」，配置只发布一个图标时退到首位
+  const insertAt = Math.min(1, first.pages[0].items.length);
+  first.pages[0].items.splice(insertAt, 0, timer);
   storage.saveState(first);
   const second = storage.loadState();
-  assert.strictEqual(itemsOf(second.pages[0]).map(function (i) { return i.id; })[1], 'minimalist_timer',
+  assert.strictEqual(itemsOf(second.pages[0]).map(function (i) { return i.id; })[insertAt], 'minimalist_timer',
     'minimalist_timer 应停在用户拖放后的位置');
 });
 
@@ -2690,13 +2814,14 @@ test('阶段5：错误文案逐字不变（与重构前基线一致）', functio
     'settings 不允许隐藏（设置面板唯一入口）');
 });
 
-test('阶段5：归一化结果与签名固定（内置 id 改名后签名为 mtg16s3）', function () {
+test('阶段5：归一化结果与签名固定（提审清空预置图标后签名为 mydyn68）', function () {
   const m = require('../src/model/manifest.js');
   const loaded = m.load();
   assert.strictEqual(loaded.ok, true, loaded.error || '');
-  // 出厂配置 id 全部改 GUID 字面量（2026-12-05 技术债清理）签名 m902tls→my5wgt4；
-  // 内置 timer 改名 minimalist_timer 后签名 mtg16s3（2026-12-05）。
-  assert.strictEqual(loaded.signature, 'mtg16s3', '签名应逐字保持改名后基线值');
+  // 出厂配置 id 全部改 GUID 字面量（2026-12-05）签名 m902tls→my5wgt4；
+  // 内置 timer 改名 minimalist_timer 后 mtg16s3（2026-12-05）；
+  // 2026-12-06 提审版清空 12 个第三方小程序 + 5 篇文章、只留桌面1，签名 mydyn68。
+  assert.strictEqual(loaded.signature, 'mydyn68', '签名应逐字保持提审版基线值');
   assert.strictEqual(m.signatureOf(loaded.config), loaded.signature);
 
   // 文件夹嵌套仍合法（folder.inFolder=true 的防回归探针）
@@ -2879,7 +3004,7 @@ console.log('\n[粘贴链接自动提取名称]');
       const made = appItem.sync(appItem.fromLegacy(systemFeatures.makeItem(def)));
       assert.strictEqual(made.importId, IMPORT_IDS[id], id + ' 的图标对象应带固化 importId');
     });
-    assert.strictEqual(manifest.load().signature, 'mtg16s3', '加 importId 不改签名');
+    assert.strictEqual(manifest.load().signature, 'mydyn68', '清空预置图标基线签名');
   });
 
   test('阶段1：importKey 注册表——6 个 handler 全声明，各类型键规则正确', function () {
@@ -3052,7 +3177,7 @@ console.log('\n[粘贴链接自动提取名称]');
     const s = stateOf([pageModel.create([item('A', 'LA')], { name: '桌面1' })]);
     const parsed = li.parseImportText(storage.exportState(s));
     assert.strictEqual(parsed.ok, true);
-    assert.strictEqual(parsed.state.features[manifest.FEATURE_KEY].signature, 'mtg16s3');
+    assert.strictEqual(parsed.state.features[manifest.FEATURE_KEY].signature, 'mydyn68');
     assert.strictEqual(parsed.state.features[placeholderCleanup.CLEANUP_KEY].done, true);
     assert.strictEqual(parsed.state.version, 4);
     assert.strictEqual(global.wx.getStorageSync(storage.STATE_KEY), '', '不落盘');
@@ -4136,8 +4261,9 @@ test('通用确认面板：恢复二次确认选中走 confirmKind=restore，确
   const registry = require('../src/registry/features.js');
   const backupFeature = require('../src/features/backup.js');
   const backupJs = fs.readFileSync('src/features/backup.js', 'utf8');
-  assert.ok(/confirmKind:\s*'restore'/.test(backupJs), 'confirmRestore 填 confirmKind=restore');
-  assert.ok(/confirmOkText:\s*'恢复'/.test(backupJs), '确认按钮文案为恢复');
+  // 恢复确认走统一填参 fillConfirm（kind/标题/按钮文案），不再各写一份 setData
+  assert.ok(/kind:\s*'restore'/.test(backupJs), 'confirmRestore 填 kind=restore');
+  assert.ok(/okText:\s*'恢复'/.test(backupJs), '确认按钮文案为恢复');
 
   // 有页面上下文：选中备份 → 二次确认面板填参 → confirmOk 执行
   const snapshots = backupFeature.addSnapshot({}, Date.now()).snapshots;
@@ -4211,6 +4337,233 @@ test('恢复列表面板标题：文案「选择要恢复的备份」，居中�
     confirmTitleBlock.indexOf('font-size: 32rpx') > -1 &&
     confirmTitleBlock.indexOf('font-weight: 600') > -1,
     '与确认面板标题样式同款');
+});
+
+test('闸门开关同步：admin.setConfig 成功后同步本机闸门 + 冷启动从云端校正（解决死锁）', function () {
+  const fs = require('fs');
+  const adminJs = fs.readFileSync('src/modules/admin/index.js', 'utf8');
+  const payJs = fs.readFileSync('src/modules/pay/index.js', 'utf8');
+  const payCfg = fs.readFileSync('src/modules/pay/pay.config.js', 'utf8');
+
+  // admin.setConfig：unlock_enabled 成功后写本机缓存（同步快路径的来源）
+  assert.ok(/require\('\.\.\/pay\/gate-switch\.js'\)/.test(adminJs), 'admin 模块引入 gate-switch');
+  assert.ok(/key === 'unlock_enabled'/.test(adminJs), 'setConfig 识别总开关 key');
+  assert.ok(/gateSwitch\.setEnabled\(value === true\)/.test(adminJs), '开闸成功后写本机 pay_gate_enabled');
+
+  // pay.refreshFromCloud：一次云调用校正本机开关 + 返回目录（冷启动 miracle）
+  assert.ok(/refreshFromCloud/.test(payJs) && /gateSwitch\.setEnabled\(channels\.enabled\)/.test(payJs),
+    '冷启动用云端 channels.enabled 校正本机闸门');
+  assert.ok(/refreshFromCloud: refreshFromCloud/.test(payJs), 'refreshFromCloud 已导出');
+
+  // 首页 onLoad 调冷启动同步
+  const pageJs = fs.readFileSync('src/pages/index/index.js', 'utf8');
+  assert.ok(/this\._syncCloudState\(\)/.test(pageJs), '首页 onLoad 调用冷启动同步');
+  assert.ok(/payFeature\.pay\.refreshFromCloud/.test(pageJs), '冷启动同步走 pay.refreshFromCloud');
+
+  // 开关 key 无点号（上次 bug 的根因不再复发）
+  assert.ok(payCfg.indexOf("'pay_gate_enabled'") > -1, '本机闸门 key 就位');
+});
+
+test('管理员无解锁特权：权益只认 members.active，ADMIN_OPENIDS 只给管理权限', function () {
+  const fs = require('fs');
+  const cf = fs.readFileSync('cloudfunctions/queryEntitlement/index.js', 'utf8');
+  const adminCf = fs.readFileSync('cloudfunctions/adminConfig/index.js', 'utf8');
+  const backupJs = fs.readFileSync('src/features/backup.js', 'utf8');
+  const storageJs = fs.readFileSync('src/services/storage.js', 'utf8');
+
+  // 权益判定：只查 members(openid+scope+active=true)，不看管理员环境变量
+  assert.ok(/where\(\{ openid: openid, scope: scope, active: true \}\)/.test(cf), '权益只认 active=true 的会员记录');
+  assert.strictEqual(/ADMIN_OPENIDS/.test(cf), false, 'queryEntitlement 不读 ADMIN_OPENIDS（管理员无解锁特权）');
+
+  // ADMIN_OPENIDS 只用于 adminConfig 的管理权限校验，不写 members、不给 VIP
+  assert.ok(/process\.env\.ADMIN_OPENIDS/.test(adminCf), 'adminConfig 才读 ADMIN_OPENIDS');
+  assert.strictEqual(/vip/.test(adminCf), false, 'adminConfig 不产出 VIP 判定');
+
+  // 恢复/导入闸门不看管理员身份：guardedAction 只认闸门开关，无 admin 分支
+  const gateBody = backupJs.slice(backupJs.indexOf('function guardedAction'), backupJs.indexOf('function guardedAction') + 500);
+  assert.strictEqual(/admin|isAdmin/i.test(gateBody), false, 'guardedAction 无管理员放行分支');
+
+  // 图标显隐：管理员身份不再放大功能显隐
+  assert.strictEqual(storageJs.indexOf('(row.published === true) || admin'), -1,
+    '功能显隐不再给管理员开后门');
+  assert.ok(/policy\[id\]\.visible = \(row\.published === true\);/.test(storageJs),
+    '功能显隐只认 published');
+  // 但 system_admin 入口保留给管理员（防止停用自己后进不去管理页）
+  assert.ok(/if \(admin && policy\.system_admin\)/.test(storageJs), 'system_admin 入口仍按管理员标记显示');
+});
+
+test('停用即时生效：冷启动用云端 vip 校正本机 24 小时缓存 + 刷新面板显示', function () {
+  const fs = require('fs');
+  const payJs = fs.readFileSync('src/modules/pay/index.js', 'utf8');
+  const pageJs = fs.readFileSync('src/pages/index/index.js', 'utf8');
+  const payCfg = require('../src/modules/pay/pay.config.js');
+  const memberJs = fs.readFileSync('src/modules/pay/member-state.js', 'utf8');
+
+  // TTL 单一来源：24 小时，且 member-state 只读配置、不写死时长
+  assert.strictEqual(payCfg.vipTTL, 24 * 3600, 'VIP 本机缓存窗口为 24 小时');
+  assert.ok(/const TTL_MS = config\.vipTTL \* 1000/.test(memberJs), 'TTL 走配置，不在判定处写死');
+  assert.strictEqual(/7 \* 24 \* 3600/.test(memberJs), false, '不再残留 7 天缓存');
+
+  // refreshFromCloud 内做 VIP 校正：云端 vip 真 → set，假 → clear（停用后重新进入即失效）
+  const body = payJs.slice(payJs.indexOf('async function refreshFromCloud'), payJs.indexOf('function getMemberState'));
+  assert.ok(/if \(!res \|\| !res\.ok\) return/.test(body), '云端不可达直接返回，不动本机');
+  assert.ok(/typeof res\.vip === 'boolean'/.test(body), '仅云端明确返回布尔 vip 才校正');
+  assert.ok(/memberState\.set\(realScope, res\.source \|\| ''\)/.test(body), '云端 vip=true 刷新本机标记');
+  assert.ok(/memberState\.clear\(realScope\)/.test(body), '云端 vip=false（含停用）清本机缓存');
+  assert.ok(body.indexOf('memberState.clear') > body.indexOf('if (!res || !res.ok) return'),
+    '清缓存发生在 ok 校验之后（云端不可达 fail-safe）');
+  assert.ok(/res\.scope \|\| scope/.test(body), 'scope 以云端回传为准，避免本地缺省不一致');
+
+  // 页面冷启动同步后刷新设置面板会员状态显示
+  assert.ok(/payFeature\.refreshMemberState\(that\)/.test(pageJs), '冷启动校正 VIP 后刷新面板显示');
+});
+
+test('24 小时窗口行为：23 小时内免校验，超过 24 小时回云端续期', function () {
+  const cfg = require('../src/modules/pay/pay.config.js');
+  const memberState = require('../src/modules/pay/member-state.js');
+  const scope = cfg.products[0].scope;
+  const now = Date.now();
+  try {
+    const marker = function (hours) {
+      const map = {};
+      map[scope] = { vip: true, source: 'whitelist', syncedAt: now - hours * 3600 * 1000 };
+      global.wx.setStorageSync(cfg.vipStorageKey, map);
+    };
+    marker(23);
+    assert.strictEqual(memberState.isFresh(scope), true, '23 小时内命中本机缓存，零云调用');
+    marker(25);
+    assert.strictEqual(memberState.isFresh(scope), false, '超过 24 小时不再免校验，交回云端判定');
+  } finally {
+    global.wx.removeStorageSync(cfg.vipStorageKey);
+  }
+});
+
+test('未解锁拦截前移：点「恢复」「导入」当场拦，不等到最后一步', function () {
+  const fs = require('fs');
+  const backupJs = fs.readFileSync('src/features/backup.js', 'utf8');
+
+  // 入口同步预检：存在且只读本机标记，不联网、不走异步判定（保点击态）
+  assert.ok(/function entryLocked\(\)/.test(backupJs), '存在入口同步预检 entryLocked');
+  const entryBody = backupJs
+    .slice(backupJs.indexOf('function entryLocked'), backupJs.indexOf('function guardedAction'))
+    .split('\n').filter(function (line) { return line.trim().indexOf('//') !== 0; }).join('\n'); // 去掉注释，只断言真实代码
+  assert.ok(/pay\.memberState\.get\(UNLOCK_SCOPE\)/.test(entryBody), '预检只读本机 VIP 标记');
+  assert.strictEqual(/queryEntitlement|requireUnlock|await |\.then\(/.test(entryBody), false,
+    '预检不联网、不异步（导入需保留点击态才能调 chooseMessageFile）');
+  assert.ok(/pay\.isGateEnabled\(\)/.test(entryBody), '预检先看闸门开关');
+
+  // 恢复：入口即拦，拦在读取备份列表之前
+  const restoreBody = backupJs.slice(backupJs.indexOf('function doRestore'), backupJs.indexOf('function pickRestore'));
+  assert.ok(/if \(entryLocked\(\)\) \{ showLocked\(page\); return; \}/.test(restoreBody), 'doRestore 入口拦截');
+  assert.ok(restoreBody.indexOf('entryLocked()') < restoreBody.indexOf('backupState(state)'),
+    '拦截发生在打开备份列表之前');
+
+  // 导入：入口即拦，拦在唤选文件框之前（chooseMessageFile 在 pickAndReadFile 内）
+  const importBody = backupJs.slice(backupJs.indexOf('function doImport'), backupJs.indexOf('const actions = ['));
+  assert.ok(/if \(entryLocked\(\)\) \{ showLocked\(page\); return; \}/.test(importBody), 'doImport 入口拦截');
+  assert.ok(importBody.indexOf('entryLocked()') < importBody.indexOf('pickAndReadFile'),
+    '拦截发生在选文件框之前');
+
+  // 末尾异步判定保留为第二道防线（过期/伪造本机标记仍会被云端拦下）
+  assert.ok(/function guardedAction/.test(backupJs) && /pay\.requireUnlock\(UNLOCK_SCOPE/.test(backupJs),
+    '末尾 async 兜底仍在');
+  assert.strictEqual((backupJs.match(/pay\.memberState\.get\(UNLOCK_SCOPE\)/g) || []).length, 1,
+    '预检逻辑只有一份，避免多处漂移');
+  // 文案统一「未解锁」，不再出现旧文案
+  assert.strictEqual(backupJs.indexOf('尚未解锁'), -1, '旧文案「尚未解锁」已清掉');
+});
+
+test('未解锁提示复用 confirm-sheet：单按钮「知道了」，不另写弹窗', function () {
+  const fs = require('fs');
+  const backupFeature = require('../src/features/backup.js');
+  const registry = require('../src/registry/features.js');
+  const backupJs = fs.readFileSync('src/features/backup.js', 'utf8');
+  const wxml = fs.readFileSync('src/pages/index/index.wxml', 'utf8');
+  const pageJs = fs.readFileSync('src/pages/index/index.js', 'utf8');
+
+  // 页面把单/双按钮开关接到同一个 confirm-sheet 实例上（复用，不是新组件）
+  assert.ok(/showConfirm="\{\{confirmShowConfirm\}\}"/.test(wxml), '页面绑定 showConfirm');
+  assert.ok(/showCancel="\{\{confirmShowCancel\}\}"/.test(wxml), '页面绑定 showCancel');
+  assert.strictEqual((wxml.match(/<confirm-sheet[\s>]/g) || []).length, 1,
+    '仍然只有一个 confirm-sheet 实例（未解锁不另起组件）');
+  assert.ok(/confirmShowConfirm: true/.test(pageJs) && /confirmShowCancel: true/.test(pageJs),
+    '页面 data 默认双按钮，避免上一次参数残留');
+
+  // 填参统一走 fillConfirm，三个场景都复用（不各写一份 setData 参数）
+  assert.ok(/function fillConfirm\(page, opts\)/.test(backupJs), '统一填参入口 fillConfirm');
+  assert.ok(/confirmShowCancel: o\.showCancel !== false/.test(backupJs), 'fillConfirm 每次重设按钮开关');
+
+  // 闸门开 + 本机无权益 → 点恢复当场拦，走页面滑窗而非系统弹窗
+  const cfg = require('../src/modules/pay/pay.config.js');
+  const oldModal = global.wx.showModal;
+  let modalCount = 0;
+  global.wx.showModal = function () { modalCount++; };
+  try {
+    global.wx.setStorageSync(cfg.gateEnabledKey, true);
+    global.wx.removeStorageSync(cfg.vipStorageKey);
+    const page = { data: {}, _state: null, setData: function (o) { Object.assign(this.data, o); } };
+    backupFeature.doRestore(page);
+    assert.strictEqual(page.data.confirmPanel, true, '打开页面滑窗');
+    assert.strictEqual(page.data.confirmKind, 'locked', 'kind=locked');
+    assert.strictEqual(page.data.confirmTitle, '未解锁', '标题为「未解锁」');
+    assert.strictEqual(page.data.confirmOkText, '知道了', '按钮文案「知道了」');
+    assert.strictEqual(page.data.confirmShowConfirm, true, '有确认按钮');
+    assert.strictEqual(page.data.confirmShowCancel, false, '无取消按钮（单按钮）');
+    assert.strictEqual(modalCount, 0, '有页面上下文时不弹系统弹窗');
+
+    // 点「知道了」只收起，不会落到默认的 performReset
+    registry.getAction('backup', 'confirmOk').run(page);
+    assert.strictEqual(page.data.confirmPanel, false, '点「知道了」收起面板');
+    assert.strictEqual(page.data.confirmKind, '', 'kind 清空');
+  } finally {
+    global.wx.showModal = oldModal;
+    global.wx.removeStorageSync('pay_gate_enabled');
+  }
+});
+
+test('白名单管理：真删除 + 停用/启用开关（记录保留可反复切换）', function () {
+  const fs = require('fs');
+  const cf = fs.readFileSync('cloudfunctions/adminConfig/index.js', 'utf8');
+  const adminJs = fs.readFileSync('src/modules/admin/index.js', 'utf8');
+  const pageJs = fs.readFileSync('src/pages/system-admin/index.js', 'utf8');
+  const pageWxml = fs.readFileSync('src/pages/system-admin/index.wxml', 'utf8');
+
+  // 云函数：removeWhitelist 真删除（.remove() + stats.removed），不再写 active:false
+  assert.ok(/case 'removeWhitelist'[\s\S]{0,600}\.remove\(\)/.test(cf), 'removeWhitelist 物理删除记录');
+  assert.ok(/stats\s*\?\s*res\.stats\.removed/.test(cf), '删除成功数按 stats.removed 统计');
+  assert.strictEqual(/case 'removeWhitelist'[\s\S]{0,600}active:\s*false/.test(cf), false,
+    '删除分支不再写 active:false（那是旧软删除行为）');
+
+  // 云函数：setMemberActive 显式传布尔值、只认 whitelist，付费记录不可改
+  assert.ok(/case 'setMemberActive'/.test(cf), '新增 setMemberActive action');
+  assert.ok(/typeof active !== 'boolean'/.test(cf), 'active 必须是布尔值');
+  assert.ok(/source: 'whitelist' \}\)\s*\.update\(\{ data: patch \}\)/.test(cf),
+    '启停只更新 source=whitelist 的记录');
+  assert.ok(/reactivatedAt[\s\S]{0,120}revokedAt/.test(cf), '启用/停用分别留时间戳');
+
+  // 云函数：重复添加时复用停用记录，避免同一 openid+scope 两条记录互相打架
+  assert.ok(/case 'addWhitelist'[\s\S]{0,700}old\.active === true/.test(cf), '添加时识别已激活记录');
+  assert.ok(/return ok\(\{ reactivated: true \}\)/.test(cf), '停用记录再添加走恢复激活');
+
+  // admin 模块：暴露 setMemberActive
+  assert.ok(/function setMemberActive\(openid, active, scope\)/.test(adminJs), 'admin 模块有 setMemberActive');
+  assert.ok(/setMemberActive: setMemberActive/.test(adminJs), 'setMemberActive 已导出');
+
+  // 管理页：确认文案强调不可恢复；启停按钮显式取反并 hint 云端结果
+  assert.ok(/title: '删除会员'/.test(pageJs) && /不可恢复/.test(pageJs), '删除确认强调不可恢复');
+  assert.ok(/onToggleMemberActive: function/.test(pageJs), '页面有启停处理函数');
+  assert.ok(/admin\.setMemberActive\(oid, next, SCOPE\)/.test(pageJs), '启停调用 admin.setMemberActive');
+  assert.ok(/!res\.updated/.test(pageJs), '云端未实际更新时提示失败');
+
+  // WXML：所有白名单行都有「停用/启用」+「删除」两个按钮，付费行仍只读
+  assert.ok(/data-active="\{\{item\.active\}\}" bindtap="onToggleMemberActive"/.test(pageWxml), '启停按钮绑定正确');
+  assert.ok(/item\.active \? '停用' : '启用'/.test(pageWxml), '按钮文案随状态切换');
+  assert.ok(/wx:if="\{\{item\.source === 'whitelist'\}\}" class="member-actions"/.test(pageWxml),
+    '白名单行（含已停用）才显示操作按钮');
+  assert.ok(/class="btn-danger" data-openid="\{\{item\.openid\}\}" bindtap="onRemoveMember">删除/.test(pageWxml),
+    '「移除」已改为「删除」');
+  assert.strictEqual(pageWxml.indexOf('>移除<'), -1, '页面不再有旧「移除」按钮');
+  assert.ok(pageWxml.indexOf('已停用</text>') > -1, '停用徽标文案与按钮一致');
 });
 
 console.log('\n汇总: PASS=' + passed + '  SKIP=' + skipped + '  FAIL=' + failed);

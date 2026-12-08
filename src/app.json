@@ -1,7 +1,8 @@
 {
   "pages": [
     "pages/index/index",
-    "pages/minimalist_timer/index"
+    "pages/minimalist_timer/index",
+    "pages/system-admin/index"
   ],
   "window": {
     "navigationStyle": "custom",

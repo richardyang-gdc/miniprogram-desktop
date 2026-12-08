@@ -22,6 +22,13 @@ const placeholderCleanup = require('./placeholder-cleanup.js');
 const themesConfig = require('../config/themes.js');
 
 const STATE_KEY = 'home_state_v3';
+// 系统管理图标显隐：本机管理员标记（与 modules/admin/admin.config.js 的 adminStorageKey 同值）。
+// 只用于 policy 显隐提升，永不参与授权判定；不 require admin 模块，避免依赖 pay/cloud-client。
+const ADMIN_FLAG_KEY = 'pay_is_admin';
+// 上架目录的本机缓存（管理员保存上架时写 / 所有用户冷启动从云端同步）。
+// 所有用户的内置功能图标显隐都读它，不参与授权。
+// 与 modules/admin 约定：缓存是一维数组 [{featureId, published, ...}]。
+const CATALOG_CACHE_KEY = 'pay_catalog_cache';
 /** 结构版本：v4 起 pages 为 [{ id, name, items }] */
 const STATE_VERSION = 4;
 const LEGACY_KEYS = {
@@ -36,6 +43,61 @@ const LEGACY_KEYS = {
 
 function pad2(n) {
   return n < 10 ? '0' + n : String(n);
+}
+
+/**
+ * 系统管理隐藏图标的显隐提升（设计 §5.4.3）：
+ * policy 由出厂配置生成时，注册表里未列出的 system_admin 默认 visible:false（普通用户不可见）。
+ * 管理员在本机通过暗号2 验证后写入 pay_is_admin=true，这里把该图标提升为显示（桌面1）。
+ * - 只读本机标记，不参与任何授权；授权一律由云函数按 ADMIN_OPENIDS 现取现查。
+ * - 不修改出厂配置/配置签名，只改内存中的 policy 对象；配置校验失败(policy 为空)时零副作用。
+ */
+function applyAdminPolicy(policy) {
+  if (!policy || typeof policy !== 'object') return policy;
+  let admin = false;
+  try { admin = wx.getStorageSync(ADMIN_FLAG_KEY) === true; } catch (e) { admin = false; }
+  // system_admin 始终只管理员可见（独立标记，与上架目录无关）
+  if (admin && policy.system_admin) {
+    policy.system_admin.visible = true;
+    policy.system_admin.home = 'desktop';
+    policy.system_admin.desktopIndex = 0;
+  }
+  // 所有用户（含管理员）一律按本机上架目录决定内置功能显隐（目录由首页冷启动从云端同步到本机）：
+  //   published=true  → 可见
+  //   published=false → 隐藏（管理员也不例外：要测试就先上架，靠白名单会员身份使用）
+  // 管理员身份只保留「system_admin 入口可见」这一项特权（见上），不放大功能显隐。
+  // 缓存缺失 → 不改动（保持出厂基线：minimalist_timer 显、palette/idphoto 隐）。
+  // settings 恒显、system_admin 由上面单独控制，均不参与此处覆盖。
+  let catalog = null;
+  try { catalog = wx.getStorageSync(CATALOG_CACHE_KEY); } catch (e) { catalog = null; }
+  if (Array.isArray(catalog)) {
+    catalog.forEach(function (row) {
+      if (!row || !row.featureId) return;
+      const id = row.featureId;
+      if (id === 'settings' || id === 'system_admin' || !policy[id]) return;
+      policy[id].visible = (row.published === true);
+      if (policy[id].visible) {
+        policy[id].home = 'desktop';
+        if (typeof policy[id].desktopIndex !== 'number') policy[id].desktopIndex = 0;
+      }
+    });
+  }
+  return policy;
+}
+
+// 保存上架目录到本机缓存（管理员保存上架 / 首页冷启动同步云端时调用；只驱动图标显隐，不参与授权）。
+function saveCatalogCache(catalog) {
+  try { wx.setStorageSync(CATALOG_CACHE_KEY, Array.isArray(catalog) ? catalog : []); return true; }
+  catch (e) { return false; }
+}
+
+// 目录是否与本机缓存一致（简单串行比较，目录是小数组）。null/异常视为不一致。
+function catalogCacheEquals(catalog) {
+  if (!Array.isArray(catalog)) return false;
+  try {
+    const cached = wx.getStorageSync(CATALOG_CACHE_KEY);
+    return JSON.stringify(cached) === JSON.stringify(catalog);
+  } catch (e) { return false; }
 }
 
 // 自动备份标签的完整时间前缀：YYYY-MM-DD HH:mm:ss
@@ -115,7 +177,7 @@ function isAuthoritative(state) {
 function loadState() {
   // 出厂配置：校验失败时 policy 为 undefined，migrate 走原有行为、引擎不启动（零副作用、不白屏）
   const m = manifest.load();
-  const policy = m.ok ? m.systemPolicy : undefined;
+  const policy = applyAdminPolicy(m.ok ? m.systemPolicy : undefined);
   const raw = get(STATE_KEY);
   let state = null;
   let fresh = false;
@@ -250,7 +312,7 @@ function importState(text, currentState) {
   }
 
   const m = manifest.load();
-  const policy = m.ok ? m.systemPolicy : undefined;
+  const policy = applyAdminPolicy(m.ok ? m.systemPolicy : undefined);
   let migrated;
   try {
     migrated = migrator.migrate(Object.assign({}, incoming, { version: incoming.version || 1 }), policy);
@@ -333,6 +395,8 @@ module.exports = {
   exportState: exportState,
   importState: importState,
   resetToManifest: resetToManifest,
+  saveCatalogCache: saveCatalogCache,
+  catalogCacheEquals: catalogCacheEquals,
   countItems: countItems,
   defaultState: defaultState
 };

@@ -11,6 +11,8 @@ const idUtil = require('../../utils/id.js');
 const storage = require('../../services/storage.js');
 const features = require('../../registry/features.js');
 const themeFeature = require('../../features/theme.js');
+const payFeature = require('../../features/pay.js');
+const adminModule = require('../../modules/admin/index.js');
 const iconAction = require('../../services/icon-action.js');
 const names = require('../../services/names.js');
 const appItem = require('../../model/app-item.js');
@@ -216,6 +218,11 @@ Page({
     // 程序坞是否显示应用名称（默认不显示，存 state.settings.dockShowName）
     dockShowName: false,
     themePanel: false,
+    // 会员状态（读本机 VIP 标记，零网络）：'vip' | 'none'
+    memberState: 'none',
+    // 激活窗口（暗号载体）：暗号1 复制 openid / 暗号2 进系统管理
+    activationPanel: false,
+    activationInput: '',
     // 导出/分享：点「分享」后复用通用底部滑出面板，默认 wedeskbackup-YYMMDDhhmmss
     // 两个导出方式默认都勾选（分享保持原有行为、收藏为新增能力）；至少选一项确认才可用
     exportPanel: false,
@@ -225,13 +232,15 @@ Page({
     exportTargetsValid: true,
     // 导入模式：滑出面板，顶部说明「导入前会自动备份」
     importPanel: false,
-    // 通用确认面板：重置 / 恢复二次确认 / 图标删除三处共用，按 confirmKind 分发
+    // 通用确认面板：重置 / 恢复二次确认 / 图标删除 / 未解锁提示 共用一个实例，按 confirmKind 分发
     confirmPanel: false,
     confirmKind: '',
     confirmTitle: '',
     confirmContent: '',
     confirmOkText: '确认',
     confirmCancelText: '取消',
+    confirmShowConfirm: true,
+    confirmShowCancel: true,
     confirmDanger: false,
     // 恢复备份列表：复用通用底部滑出面板
     restorePanel: false,
@@ -315,6 +324,28 @@ Page({
       })
     });
     this._applyThemeBg(this.data.theme);
+    // 冷启动静默同步云端：首屏先用本机缓存快速渲染，云端目录/开关有变化再无感重建。
+    // 点微信右上角「…→重新进入」会重走 onLoad，因此重新进入即从云端读。
+    this._syncCloudState();
+  },
+
+  // 一次云调用同时校正闸门开关 + 上架目录（云端权威）。
+  // 云端不可达/失败：不改本机任何值，保持出厂基线（fail-safe，不误锁、不误开）。
+  // 目录变化才重建渲染；正在拖拽时跳过重建以免打断交互（缓存已更新，下次进入生效）。
+  _syncCloudState() {
+    const that = this;
+    if (!payFeature || !payFeature.pay || typeof payFeature.pay.refreshFromCloud !== 'function') return;
+    payFeature.pay.refreshFromCloud(payFeature.SCOPE).then(function (res) {
+      if (!res || !res.ok) return;
+      // VIP 标记已在 refreshFromCloud 里按云端结果校正，刷新设置面板显示（本机标记，零网络）
+      payFeature.refreshMemberState(that);
+      const catalog = res.catalog;
+      if (Array.isArray(catalog) && !storage.catalogCacheEquals(catalog)) {
+        storage.saveCatalogCache(catalog);
+        if (that.data.dragging) return;
+        that.reloadFromStorage();
+      }
+    }).catch(function () {});
   },
 
   onReady() {
@@ -916,6 +947,8 @@ Page({
       confirmContent: '确认删除「' + label + '」吗？',
       confirmOkText: '删除',
       confirmCancelText: '取消',
+      confirmShowConfirm: true,
+      confirmShowCancel: true,
       confirmDanger: true
     });
   },
@@ -1486,7 +1519,56 @@ Page({
 
   // ---------- 主题设置（薄封装，逻辑在 features/theme.js） ----------
   openThemePanel() {
+    payFeature.refreshMemberState(this); // 打开设置面板时刷新会员状态（本机标记，零网络）
     themeFeature.open(this);
+  },
+
+  // ---------- 会员状态 / 暗号激活（薄封装，逻辑在 features/pay.js + modules/pay） ----------
+  openActivation() {
+    if (typeof this.setData === 'function') this.setData({ activationPanel: true, activationInput: '' });
+  },
+  closeActivation() {
+    if (typeof this.setData === 'function') this.setData({ activationPanel: false, activationInput: '' });
+  },
+  onActivationInput(e) {
+    if (typeof this.setData === 'function') this.setData({ activationInput: e.detail.value });
+  },
+  confirmActivation() {
+    const that = this;
+    if (that._activationBusy) return; // 防连点：复制/校验期间忽略重复触发
+    const text = this.data.activationInput || '';
+    const parsed = payFeature.resolvePhrase(text);
+    if (!parsed.handled) {
+      wx.showToast({ title: '请输入有效的激活码', icon: 'none' });
+      return;
+    }
+    that._activationBusy = true;
+    if (parsed.kind === 'openid') {
+      // 暗号1：复制本机 openid（家人发给管理员）。
+      // wx.setClipboardData 自带「内容已复制」系统 toast（不可关闭/改文案），
+      // 这里不再叠加自定义 toast，避免一闪弹两次。
+      payFeature.copyOpenid().then(function () {
+        that._activationBusy = false;
+        that.closeActivation();
+      }).catch(function () {
+        that._activationBusy = false;
+        wx.showToast({ title: '复制失败', icon: 'none' });
+      });
+      return;
+    }
+    // 暗号2：校验管理员 → 显示系统管理入口（进入独立页面）
+    adminModule.verifyAdmin().then(function (pass) {
+      that._activationBusy = false;
+      that.closeActivation();
+      if (pass) {
+        wx.navigateTo({ url: '/pages/system-admin/index' });
+      } else {
+        wx.showToast({ title: '请输入有效的激活码', icon: 'none' });
+      }
+    }).catch(function () {
+      that._activationBusy = false;
+      wx.showToast({ title: '请输入有效的激活码', icon: 'none' });
+    });
   },
   closeThemePanel() {
     themeFeature.close(this);

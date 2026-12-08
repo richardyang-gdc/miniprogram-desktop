@@ -1,0 +1,68 @@
+<view class="screen">
+  <view class="nav-bar" style="padding-top:{{statusBarHeight}}px">
+    <view class="nav-back" bindtap="onBack">‹ 返回</view>
+    <view class="nav-title">系统管理</view>
+  </view>
+
+  <view wx:if="{{loading}}" class="hint">加载中…</view>
+
+  <scroll-view wx:else scroll-y class="body">
+    <!-- 开关 -->
+    <view class="section">
+      <view class="section-title">开关设置</view>
+      <view wx:for="{{switches}}" wx:key="key" class="row">
+        <text class="row-label">{{item.label}}</text>
+        <view class="chip {{item.on ? 'chip-on' : ''}}" data-key="{{item.key}}" bindtap="onToggleSwitch">
+          <text wx:if="{{item.on}}">✓</text>
+        </view>
+      </view>
+      <view class="tip">首次使用：先加下方白名单，再打开「启用解锁体系」。</view>
+    </view>
+
+    <!-- 会员管理 -->
+    <view class="section">
+      <view class="section-title">会员管理</view>
+      <view class="row">
+        <input class="input" placeholder="成员 openid" value="{{memberInput}}" bindinput="onMemberInput" />
+      </view>
+      <view class="row">
+        <input class="input" placeholder="备注（可选）" value="{{memberNote}}" bindinput="onMemberNote" />
+        <view class="btn" bindtap="onAddMember">添加</view>
+      </view>
+      <view wx:for="{{members}}" wx:key="_id" class="member">
+        <view class="member-line">
+          <text class="member-id">{{item.openid}}</text>
+          <text class="badge">{{item.source === 'pay' ? '付费' : '白名单'}}</text>
+          <text wx:if="{{!item.active}}" class="badge-off">已停用</text>
+        </view>
+        <view wx:if="{{item.note}}" class="member-note">{{item.note}}</view>
+        <view wx:if="{{item.source === 'whitelist'}}" class="member-actions">
+          <view class="btn-mini" data-openid="{{item.openid}}" data-active="{{item.active}}" bindtap="onToggleMemberActive">{{item.active ? '停用' : '启用'}}</view>
+          <view class="btn-danger" data-openid="{{item.openid}}" bindtap="onRemoveMember">删除</view>
+        </view>
+      </view>
+      <view wx:if="{{!members.length}}" class="hint">暂无会员</view>
+    </view>
+
+    <!-- 功能上架 -->
+    <view class="section">
+      <view class="section-title">功能上架</view>
+      <view wx:for="{{catalog}}" wx:key="featureId" class="catalog-row">
+        <view class="catalog-head">
+          <text class="catalog-name">{{item.featureId}}</text>
+          <view class="chip {{item.published ? 'chip-on' : ''}}" data-index="{{index}}" bindtap="onTogglePublished">上架</view>
+        </view>
+        <view class="catalog-sub">
+          <text class="sub-label">收费模式：{{item.chargeMode}}</text>
+          <view class="btn-mini" data-index="{{index}}" bindtap="onChargeMode">切换</view>
+          <text class="sub-label">价格(分)</text>
+          <input class="price" type="number" value="{{item.goodsPrice}}" data-index="{{index}}" bindinput="onPriceInput" />
+        </view>
+      </view>
+      <view wx:if="{{!catalog.length}}" class="hint">暂无上架配置（保存后生成）</view>
+      <view class="btn wide" bindtap="onSaveCatalog">保存上架配置</view>
+    </view>
+  </scroll-view>
+
+  <view wx:if="{{toast}}" class="toast">{{toast}}</view>
+</view>

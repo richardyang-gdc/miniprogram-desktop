@@ -63,6 +63,62 @@ const FEATURES = {
         }
       });
     }
+  },
+
+  // ── 上架功能测试图标（默认 visible:false，靠系统管理「功能上架」上架后才显示）──
+  // launch 只弹「开发中...」占位，不加载任何新页面/代码（符合设计 §5.8 免提审边界）。
+  palette: {
+    id: 'palette',
+    importId: 'sys_7c01cdfe-2102-445d-a15f-6f75cfee4c9a',
+    name: '调色板',
+    icon: '',
+    glyph: '色',
+    from: '#F3B6C6',
+    to: '#C58BA8',
+    restore: 'keep',
+    home: 'desktop',
+    launch: function (page, item) {
+      wx.showToast({ title: '开发中...', icon: 'none' });
+    }
+  },
+
+  idphoto: {
+    id: 'idphoto',
+    importId: 'sys_8b1aba99-8adf-4807-92ad-7a6ee5258c45',
+    name: '证件照',
+    icon: '',
+    glyph: '证',
+    from: '#A9C6EB',
+    to: '#7796C4',
+    restore: 'keep',
+    home: 'desktop',
+    launch: function (page, item) {
+      wx.showToast({ title: '开发中...', icon: 'none' });
+    }
+  },
+
+  // 系统管理（暗号2 验证通过后显示）：默认 visible:false，普通用户不可见。
+  // 显隐由 storage.loadState/importState 按本机管理员标记提升 policy 实现（见设计 §5.4.3）。
+  system_admin: {
+    id: 'system_admin',
+    importId: 'sys_ce9ca81e-27a4-414e-b6b2-1aa6e0051201',
+    name: '系统管理',
+    icon: '/assets/icons/settings.png',
+    glyph: '管',
+    from: '#C2C6C9',
+    to: '#949A9F',
+    restore: 'keep',
+    home: 'desktop',
+    launch: function (page, item) {
+      wx.navigateTo({
+        url: '/pages/system-admin/index',
+        fail: function (err) {
+          const msg = err && err.errMsg ? err.errMsg : '';
+          if (/cancel/i.test(msg)) return;
+          wx.showToast({ title: '打开系统管理失败', icon: 'none' });
+        }
+      });
+    }
   }
 };
 

@@ -12,6 +12,83 @@
 const storage = require('../services/storage.js');
 const migrator = require('../services/migrator.js');
 const layoutImport = require('../services/layout-import.js');
+const pay = require('../modules/pay/index.js');
+
+const UNLOCK_SCOPE = 'layout-tools';
+
+// 通用确认面板统一填参：默认双按钮。单按钮场景（未解锁提示）显式覆盖，
+// 每次重设两组按钮开关，避免上一次参数残留（如 locked 之后开重置面板少了取消键）。
+function fillConfirm(page, opts) {
+  const o = opts || {};
+  page.setData({
+    confirmPanel: true,
+    confirmKind: o.kind || '',
+    confirmTitle: o.title || '',
+    confirmContent: o.content || '',
+    confirmOkText: o.okText || '确认',
+    confirmCancelText: o.cancelText || '取消',
+    confirmShowConfirm: o.showConfirm !== false,
+    confirmShowCancel: o.showCancel !== false,
+    confirmDanger: o.danger === true
+  });
+}
+
+// 未解锁提示：复用页面通用确认面板（confirm-sheet）单按钮形态，不另写弹窗；
+// 无页面上下文（测试 / 非页面调用）退回系统弹窗，保持原有可调用性。
+function showLocked(page) {
+  if (page && typeof page.setData === 'function') {
+    fillConfirm(page, {
+      kind: 'locked',
+      title: '未解锁',
+      content: '恢复与导入功能暂未开放，请联系管理员开通。',
+      okText: '知道了',
+      showCancel: false
+    });
+    return;
+  }
+  wx.showModal({
+    title: '未解锁',
+    content: '恢复与导入功能暂未开放，请联系管理员开通。',
+    showCancel: false
+  });
+}
+
+// 入口同步预检（零网络、不丢点击态）：
+//   - 闸门关闭（默认）→ 放行，行为与改造前一致；
+//   - 闸门开启、本机有权益记录（含超期待续期）→ 放行，交给末尾 async 判定续期；
+//   - 闸门开启、本机没有任何记录 → 判为未解锁，直接拦在入口：不打开备份列表、不弹选文件框。
+// 只读本机标记不联网：导入入口必须保留点击态才能调用 wx.chooseMessageFile，
+// 若先走异步云端判定，点击态会丢，选文件框可能唤不起来。
+function entryLocked() {
+  let enabled = false;
+  try { enabled = pay.isGateEnabled(); } catch (e) { return false; } // 闸门自身异常 → 不拦
+  if (!enabled) return false;
+  try {
+    if (pay.memberState.get(UNLOCK_SCOPE)) return false;
+  } catch (e) { return false; }
+  return true;
+}
+
+// 解锁闸门（末尾兜底，防御深层调用绕过入口预检）：
+//   - gate 未启用（默认）→ 同步直接执行 run，零网络、零异步、零弹窗，行为与改造前逐字一致。
+//   - gate 已启用 → 走 pay.requireUnlock 异步判定，异常兜底放行，绝不误伤本机功能。
+// 需要 page 只为在未解锁时用页面滑窗提示（与入口预检同一套 UI）。
+function guardedAction(page, run) {
+  let enabled = false;
+  try { enabled = pay.isGateEnabled(); } catch (e) { enabled = false; }
+  if (!enabled) { run(); return; } // 同步快路径：保持原同步语义
+
+  pay.requireUnlock(UNLOCK_SCOPE, {
+    onLocked: function () {
+      showLocked(page);
+      return false;
+    }
+  }).then(function (allowed) {
+    if (allowed) run();
+  }).catch(function () {
+    run(); // 闸门自身异常 → 兜底放行，保证本机功能可用
+  });
+}
 
 const MAX_SNAPSHOTS = 5;
 const ACTION_SHEET_LIMIT = 6; // wx.showActionSheet 上限
@@ -136,20 +213,17 @@ function confirmRestore(page, entry, list) {
       cancelText: '取消',
       success: function (confirm) {
         if (!confirm.confirm) return;
-        applyRestore(page, entry, list);
+        guardedAction(page, function () { applyRestore(page, entry, list); });
       }
     });
     return;
   }
   pendingRestoreConfirm = { page: page, entry: entry, list: list };
-  page.setData({
-    confirmPanel: true,
-    confirmKind: 'restore',
-    confirmTitle: '恢复备份',
-    confirmContent: text,
-    confirmOkText: '恢复',
-    confirmCancelText: '取消',
-    confirmDanger: false
+  fillConfirm(page, {
+    kind: 'restore',
+    title: '恢复备份',
+    content: text,
+    okText: '恢复'
   });
 }
 
@@ -165,14 +239,11 @@ function closeConfirmPanel(page) {
 // 重置场景：填通用确认面板参数（标题居中、正文左对齐由 confirm-sheet 组件负责）
 function openResetConfirm(page) {
   if (!page || typeof page.setData !== 'function') return;
-  page.setData({
-    confirmPanel: true,
-    confirmKind: 'reset',
-    confirmTitle: '重置',
-    confirmContent: '将按出厂配置重建全部桌面与程序坞，当前布局会被替换。重置前会自动备份，可在「恢复」中回退。确定继续吗？',
-    confirmOkText: '重置',
-    confirmCancelText: '取消',
-    confirmDanger: false
+  fillConfirm(page, {
+    kind: 'reset',
+    title: '重置',
+    content: '将按出厂配置重建全部桌面与程序坞，当前布局会被替换。重置前会自动备份，可在「恢复」中回退。确定继续吗？',
+    okText: '重置'
   });
 }
 
@@ -193,6 +264,7 @@ function performReset(page) {
 }
 
 function doRestore(page) {
+  if (entryLocked()) { showLocked(page); return; } // 点「恢复」即拦：不打开备份列表
   const state = page && page._state ? page._state : storage.loadState();
   const list = normalize(backupState(state).snapshots);
   if (!list.length) {
@@ -598,6 +670,7 @@ function showImportResult(mode, result) {
 
 // 编排：选择/读取 → 解析校验 → 模式选择 → 直接合并落盘。取消静默、失败明确提示。
 function doImport(page) {
+  if (entryLocked()) { showLocked(page); return; } // 点「导入」即拦：不弹选文件框
   pickAndReadFile(function (text) {
     const parsed = layoutImport.parseImportText(text);
     if (!parsed.ok) {
@@ -606,7 +679,7 @@ function doImport(page) {
     }
     selectMode(page, function (mode) {
       const current = page && page._state ? page._state : storage.loadState();
-      applyImport(page, current, mode, parsed);
+      guardedAction(page, function () { applyImport(page, current, mode, parsed); });
     });
   });
 }
@@ -655,11 +728,16 @@ const actions = [
     hidden: true,
     run: function (page) {
       const kind = page && page.data ? page.data.confirmKind : '';
+      // 未解锁提示是单按钮面板：点「知道了」只收起，不触发任何动作
+      if (kind === 'locked') {
+        if (page && typeof page.setData === 'function') page.setData({ confirmPanel: false, confirmKind: '' });
+        return;
+      }
       if (kind === 'restore') {
         const ctx = pendingRestoreConfirm;
         pendingRestoreConfirm = null;
         if (page && typeof page.setData === 'function') page.setData({ confirmPanel: false, confirmKind: '' });
-        if (ctx) applyRestore(ctx.page || page, ctx.entry, ctx.list);
+        if (ctx) guardedAction(ctx.page || page, function () { applyRestore(ctx.page || page, ctx.entry, ctx.list); });
         return;
       }
       if (kind === 'delete') {
@@ -780,6 +858,9 @@ module.exports = {
   closeExportPanel: closeExportPanel,
   confirmExport: confirmExport,
   finishExportInput: finishExportInput,
+  // 解锁闸门：入口同步预检 / 末尾异步兜底，供测试直接调用
+  entryLocked: entryLocked,
+  guardedAction: guardedAction,
   // 恢复/导入流水线：供测试直接调用的内部函数
   doRestore: doRestore,
   closeRestorePanel: closeRestorePanel,

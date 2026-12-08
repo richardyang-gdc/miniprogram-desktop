@@ -4,6 +4,7 @@
   "appid": "wx23d62066b5f67b2e",
   "compileType": "miniprogram",
   "miniprogramRoot": "src/",
+  "cloudfunctionRoot": "cloudfunctions/",
   "libVersion": "3.5.0",
   "setting": {
     "urlCheck": false,
