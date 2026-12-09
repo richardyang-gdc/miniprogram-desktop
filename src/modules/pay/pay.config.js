@@ -47,9 +47,10 @@ module.exports = {
   // ★可上架内置功能基线（设计 §4.8/§5.8）：注册表里参与上架显隐的功能。
   //   系统管理页上架列表 = 此基线 ∪ 云端 featureCatalog（云端覆盖）；
   //   普通用户/无目录时按此基线显示（settings 恒显、system_admin 不参与上架）。
-  //   published:false 的图标默认不出现在桌面，管理员上架后才显示。
+  //   ★2026-12-08：除 settings 外所有内置功能出厂均 published:false，
+  //     上架状态一律以云端目录为准；出厂配置 desktop.init.js 不再预置任何内置功能图标。
   catalogBaseline: [
-    { featureId: 'minimalist_timer', scope: 'layout-tools', published: true,  chargeMode: 'free', productId: '', goodsPrice: 0, priceLabel: '' },
+    { featureId: 'minimalist_timer', scope: 'layout-tools', published: false, chargeMode: 'free', productId: '', goodsPrice: 0, priceLabel: '' },
     { featureId: 'palette',           scope: 'layout-tools', published: false, chargeMode: 'free', productId: '', goodsPrice: 0, priceLabel: '' },
     { featureId: 'idphoto',           scope: 'layout-tools', published: false, chargeMode: 'free', productId: '', goodsPrice: 0, priceLabel: '' }
   ]

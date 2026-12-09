@@ -66,7 +66,7 @@ function applyAdminPolicy(policy) {
   //   published=true  → 可见
   //   published=false → 隐藏（管理员也不例外：要测试就先上架，靠白名单会员身份使用）
   // 管理员身份只保留「system_admin 入口可见」这一项特权（见上），不放大功能显隐。
-  // 缓存缺失 → 不改动（保持出厂基线：minimalist_timer 显、palette/idphoto 隐）。
+  // 缓存缺失 → 不改动（保持出厂基线：仅 settings 显，其余内置功能全部隐藏）。
   // settings 恒显、system_admin 由上面单独控制，均不参与此处覆盖。
   let catalog = null;
   try { catalog = wx.getStorageSync(CATALOG_CACHE_KEY); } catch (e) { catalog = null; }
@@ -89,6 +89,13 @@ function applyAdminPolicy(policy) {
 function saveCatalogCache(catalog) {
   try { wx.setStorageSync(CATALOG_CACHE_KEY, Array.isArray(catalog) ? catalog : []); return true; }
   catch (e) { return false; }
+}
+
+// 当前生效的系统图标策略（出厂策略 + 上架目录覆盖），供导入解析与重置共用，
+// 保证恢复 / 导入 / 重置 / 冷启动四条路径都走同一套显隐归一化。
+function currentSystemPolicy() {
+  const m = manifest.load();
+  return applyAdminPolicy(m.ok ? m.systemPolicy : undefined);
 }
 
 // 目录是否与本机缓存一致（简单串行比较，目录是小数组）。null/异常视为不一致。
@@ -377,7 +384,10 @@ function resetToManifest(state) {
   const src = state || loadState();
   autoSnapshot(src, '重置前自动备份');
   const next = desktopInit.apply(src, m, { mode: 'reset', signature: m.signature }).state;
-  return saveState(next, { realAppsDone: true });
+  // 与 loadState / importState 一致：落盘前按当前上架目录归一化，
+  // 避免重置先写入已下架图标、再靠页面 reload 二次删除（中间态会白写图片）。
+  const normalized = migrator.migrate(next, applyAdminPolicy(m.systemPolicy));
+  return saveState(normalized, { realAppsDone: true });
 }
 
 function countItems(state) {
@@ -397,6 +407,7 @@ module.exports = {
   resetToManifest: resetToManifest,
   saveCatalogCache: saveCatalogCache,
   catalogCacheEquals: catalogCacheEquals,
+  currentSystemPolicy: currentSystemPolicy,
   countItems: countItems,
   defaultState: defaultState
 };

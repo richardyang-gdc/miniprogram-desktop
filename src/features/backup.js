@@ -672,7 +672,9 @@ function showImportResult(mode, result) {
 function doImport(page) {
   if (entryLocked()) { showLocked(page); return; } // 点「导入」即拦：不弹选文件框
   pickAndReadFile(function (text) {
-    const parsed = layoutImport.parseImportText(text);
+    // 传入已应用上架目录的当前策略：导入落盘前就按云端上架状态归一化，
+    // 不先把已下架图标写进去、再靠 reload 二次删除。
+    const parsed = layoutImport.parseImportText(text, storage.currentSystemPolicy());
     if (!parsed.ok) {
       wx.showModal({ title: '导入失败', content: parsed.error, showCancel: false });
       return;

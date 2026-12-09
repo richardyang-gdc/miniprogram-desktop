@@ -127,15 +127,25 @@ storage.loadState()
 
 ### 2.2 系统图标显隐（发布 / 隐藏已开发功能）
 
+**2026-12-08 起：出厂配置只放 `settings`，其余内置功能一律不预置。**
+是否显示由云端功能目录（`runtime_config.featureCatalog` → 本机 `pay_catalog_cache`）决定，
+在系统管理页「功能上架」勾选，用户下次冷启动生效。`desktop.init.js` 不再控制内置功能显隐
+（即使写了 `desktop:1`，只要本机有目录缓存，仍以目录为准）。
+
 ```js
-{ id: 'minimalist_timer', kind: 'system', name: '极简定时', desktop: 1 },     // 发布（默认桌面1）
-// { id: 'minimalist_timer', kind: 'system', name: '极简定时', visible: false }, // 隐藏：老桌面已有那份一并删
+// src/config/desktop.init.js —— 当前出厂配置（签名 m8meky7）
+desktops: [{ id: 1, name: '～常用～' }],
+icons: [
+  { id: 'settings', kind: 'system', name: '设置', dock: true }   // 唯一出厂图标，固定 Dock、永不隐藏
+]
 ```
 
+- 新增内置功能：在 `system-features.js` 的 `FEATURES` 注册一条 + 在 `pay.config.js` 的 `catalogBaseline` 加一行（`published:false`），无需碰 `desktop.init.js`、不改签名。
 - `id` 必须是 `system-features.js` 里**已注册**的功能，否则校验失败、整套出厂能力失效。
 - `name` 必填（覆盖注册表显示名）；`icon/glyph/颜色` 由注册表提供，不写。
 - `settings` 例外：**固定 `dock:true`、强制可见、不可隐藏**，老桌面原位不动（原来在 Dock 就在 Dock）。
-- 显隐由 policy 在**每次** `loadState()` 生效，**不受签名约束**——即使签名没变，改 `visible` 后冷启动也生效。
+- 显隐由 policy 在**每次** `loadState()` 生效，**不受签名约束**——目录变化后冷启动即生效。
+- `重置 / 恢复 / 导入` 三条路径都按当前目录归一化落盘，不会把已下架图标带回来。
 
 ### 2.3 改完自检（必做）
 

@@ -39,8 +39,10 @@ function trim(str) {
 /**
  * 解析导入文本：JSON → 结构校验 → migrator → 出厂签名提升 + 占位清理标记提升。
  * 只校验不落盘；返回 { ok, state, customIcons, error }。
+ * policyOverride：由编排层传入「已应用上架目录」的当前策略，确保导入与恢复/冷启动
+ * 走同一套显隐归一化，避免先把已下架图标写进去、再靠 reload 二次删掉的中间态。
  */
-function parseImportText(text) {
+function parseImportText(text, policyOverride) {
   let payload;
   try {
     payload = JSON.parse(text);
@@ -56,7 +58,7 @@ function parseImportText(text) {
   }
 
   const m = manifest.load();
-  const policy = m.ok ? m.systemPolicy : undefined;
+  const policy = policyOverride || (m.ok ? m.systemPolicy : undefined);
   let migrated;
   try {
     migrated = migrator.migrate(

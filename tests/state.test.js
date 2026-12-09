@@ -482,9 +482,10 @@ test('功能上架显隐：所有用户（含管理员）一律按目录显隐�
     }) || (st.dock || []).some(function (it) { return it.id === id; });
   }
 
-  // 出厂基线：极简定时显示、两个测试图标隐藏（注册表有但未在 desktop.init.js 列出）
+  // 出厂基线：仅 settings 显示；其余内置功能一律由云端目录决定，出厂全部隐藏
   const mCfg = manifest.load();
-  assert.strictEqual(mCfg.systemPolicy.minimalist_timer.visible, true, '极简定时出厂应上架');
+  assert.strictEqual(mCfg.systemPolicy.settings.visible, true, '设置固定显示');
+  assert.strictEqual(mCfg.systemPolicy.minimalist_timer.visible, false, '极简定时出厂不预置，等云端上架');
   assert.strictEqual(mCfg.systemPolicy.palette.visible, false, '调色板出厂应下架');
   assert.strictEqual(mCfg.systemPolicy.idphoto.visible, false, '证件照出厂应下架');
 
@@ -541,13 +542,14 @@ test('功能上架显隐：所有用户（含管理员）一律按目录显隐�
   st = storage.loadState();
   assert.strictEqual(hasIcon(st, 'minimalist_timer'), true, '普通用户：恢复上架后极简定时应补回');
 
-  // 目录缓存缺失 → 回退出厂基线（极简定时显、测试图标隐）
+  // 目录缓存缺失 → 回退出厂基线（仅 settings 显，其余内置功能全部隐藏）
   resetStore();
   st = storage.loadState();
-  assert.strictEqual(hasIcon(st, 'minimalist_timer'), true, '无缓存：极简定时按出厂基线显示');
+  assert.strictEqual(hasIcon(st, 'settings'), true, '无缓存：设置仍在 Dock');
+  assert.strictEqual(hasIcon(st, 'minimalist_timer'), false, '无缓存：极简定时不再出厂预置');
   assert.strictEqual(hasIcon(st, 'palette'), false, '无缓存：调色板按出厂基线隐藏');
 
-  // 配置签名不受上架显隐影响（未改 desktop.init.js）
+  // 配置签名不受运行时上架显隐影响
   assert.strictEqual(manifest.load().signature, mCfg.signature, '上架显隐不应改变配置签名');
 
   // 清理本机标记
@@ -2814,14 +2816,15 @@ test('阶段5：错误文案逐字不变（与重构前基线一致）', functio
     'settings 不允许隐藏（设置面板唯一入口）');
 });
 
-test('阶段5：归一化结果与签名固定（提审清空预置图标后签名为 mydyn68）', function () {
+test('阶段5：归一化结果与签名固定（出厂默认只留设置的基线签名 m8meky7）', function () {
   const m = require('../src/model/manifest.js');
   const loaded = m.load();
   assert.strictEqual(loaded.ok, true, loaded.error || '');
   // 出厂配置 id 全部改 GUID 字面量（2026-12-05）签名 m902tls→my5wgt4；
   // 内置 timer 改名 minimalist_timer 后 mtg16s3（2026-12-05）；
-  // 2026-12-06 提审版清空 12 个第三方小程序 + 5 篇文章、只留桌面1，签名 mydyn68。
-  assert.strictEqual(loaded.signature, 'mydyn68', '签名应逐字保持提审版基线值');
+  // 2026-12-06 提审版清空 12 个第三方小程序 + 5 篇文章、只留桌面1，签名 mydyn68；
+  // 2026-12-08 出厂默认改为只留 settings（内置功能全由云端目录决定），签名 m8meky7。
+  assert.strictEqual(loaded.signature, 'm8meky7', '签名应逐字保持当前出厂基线值');
   assert.strictEqual(m.signatureOf(loaded.config), loaded.signature);
 
   // 文件夹嵌套仍合法（folder.inFolder=true 的防回归探针）
@@ -3004,7 +3007,7 @@ console.log('\n[粘贴链接自动提取名称]');
       const made = appItem.sync(appItem.fromLegacy(systemFeatures.makeItem(def)));
       assert.strictEqual(made.importId, IMPORT_IDS[id], id + ' 的图标对象应带固化 importId');
     });
-    assert.strictEqual(manifest.load().signature, 'mydyn68', '清空预置图标基线签名');
+    assert.strictEqual(manifest.load().signature, 'm8meky7', '清空预置图标基线签名');
   });
 
   test('阶段1：importKey 注册表——6 个 handler 全声明，各类型键规则正确', function () {
@@ -3177,7 +3180,7 @@ console.log('\n[粘贴链接自动提取名称]');
     const s = stateOf([pageModel.create([item('A', 'LA')], { name: '桌面1' })]);
     const parsed = li.parseImportText(storage.exportState(s));
     assert.strictEqual(parsed.ok, true);
-    assert.strictEqual(parsed.state.features[manifest.FEATURE_KEY].signature, 'mydyn68');
+    assert.strictEqual(parsed.state.features[manifest.FEATURE_KEY].signature, 'm8meky7');
     assert.strictEqual(parsed.state.features[placeholderCleanup.CLEANUP_KEY].done, true);
     assert.strictEqual(parsed.state.version, 4);
     assert.strictEqual(global.wx.getStorageSync(storage.STATE_KEY), '', '不落盘');
@@ -4564,6 +4567,99 @@ test('白名单管理：真删除 + 停用/启用开关（记录保留可反复�
     '「移除」已改为「删除」');
   assert.strictEqual(pageWxml.indexOf('>移除<'), -1, '页面不再有旧「移除」按钮');
   assert.ok(pageWxml.indexOf('已停用</text>') > -1, '停用徽标文案与按钮一致');
+});
+
+test('出厂默认只有设置：内置功能一律由云端目录决定显隐', function () {
+  const fs = require('fs');
+  const cfgJs = fs.readFileSync('src/config/desktop.init.js', 'utf8');
+  const payCfg = require('../src/modules/pay/pay.config.js');
+  const m = manifest.load();
+
+  assert.strictEqual(m.ok, true, m.error || '');
+  assert.strictEqual(m.systemPolicy.settings.visible, true, '设置固定可见');
+  Object.keys(m.systemPolicy).forEach(function (id) {
+    if (id === 'settings') return;
+    assert.strictEqual(m.systemPolicy[id].visible, false, id + ' 出厂不预置');
+  });
+  assert.strictEqual((cfgJs.match(/kind: 'system'/g) || []).length, 1, '出厂配置只剩设置一个系统图标');
+  payCfg.catalogBaseline.forEach(function (row) {
+    assert.strictEqual(row.published, false, row.featureId + ' 出厂基线未上架');
+  });
+
+  function hasIcon(st, id) {
+    return (st.pages || []).some(function (p) {
+      return pageModel.itemsOf(p).some(function (it) { return it.id === id; });
+    }) || (st.dock || []).some(function (it) { return it.id === id; });
+  }
+  resetStore();
+  let st = storage.loadState();
+  assert.strictEqual(hasIcon(st, 'settings'), true, '新装：设置在 Dock');
+  assert.strictEqual(hasIcon(st, 'minimalist_timer'), false, '新装：极简定时不出现');
+  assert.strictEqual(hasIcon(st, 'palette'), false, '新装：调色板不出现');
+
+  // 云端上架后，下次 loadState 补回桌面（已有权威 state 走 sync，不被 full 重建覆盖）
+  resetStore();
+  global.wx.setStorageSync('home_state_v3', storage.defaultState());
+  storage.saveCatalogCache([{ featureId: 'minimalist_timer', published: true }]);
+  st = storage.loadState();
+  assert.strictEqual(hasIcon(st, 'minimalist_timer'), true, '目录上架：极简定时补回');
+});
+
+test('重置路径：落盘前按上架目录归一化，不再靠页面 reload 二次删除', function () {
+  const fs = require('fs');
+  const storageJs = fs.readFileSync('src/services/storage.js', 'utf8');
+  assert.ok(/const normalized = migrator\.migrate\(next, applyAdminPolicy\(m\.systemPolicy\)\)/.test(storageJs),
+    'resetToManifest 落盘前做目录归一化');
+
+  function hasIcon(st, id) {
+    return (st.pages || []).some(function (p) {
+      return pageModel.itemsOf(p).some(function (it) { return it.id === id; });
+    }) || (st.dock || []).some(function (it) { return it.id === id; });
+  }
+  const catalog = [
+    { featureId: 'minimalist_timer', published: true },
+    { featureId: 'palette', published: false }
+  ];
+  resetStore();
+  global.wx.setStorageSync('home_state_v3', storage.defaultState());
+  storage.saveCatalogCache(catalog);
+  const before = storage.loadState();
+  const saved = storage.resetToManifest(before); // 不调用 page.reloadFromStorage
+  assert.ok(saved, '重置应返回落盘 state');
+  assert.strictEqual(hasIcon(saved, 'settings'), true, '重置后设置仍在');
+  assert.strictEqual(hasIcon(saved, 'minimalist_timer'), true, '重置后已上架功能直接落盘');
+  assert.strictEqual(hasIcon(saved, 'palette'), false, '重置后未上架功能不落盘');
+  assert.ok(saved.features.backup && saved.features.backup.snapshots.length === 1, '重置前快照仍在');
+  assert.deepStrictEqual(global.wx.getStorageSync('pay_catalog_cache'), catalog, '重置不动上架目录缓存');
+});
+
+test('导入路径：parseImportText 接当前上架策略，解析时就剔除下架图标', function () {
+  const fs = require('fs');
+  const li = require('../src/services/layout-import.js');
+  const liJs = fs.readFileSync('src/services/layout-import.js', 'utf8');
+  const backupJs = fs.readFileSync('src/features/backup.js', 'utf8');
+  assert.ok(/function parseImportText\(text, policyOverride\)/.test(liJs), '解析函数接受策略覆盖');
+  assert.ok(/const policy = policyOverride \|\| \(m\.ok \? m\.systemPolicy : undefined\)/.test(liJs),
+    '有覆盖时用编排层策略，否则回退出厂策略');
+  assert.ok(/layoutImport\.parseImportText\(text, storage\.currentSystemPolicy\(\)\)/.test(backupJs),
+    '导入入口传入已应用上架目录的策略');
+
+  function hasIcon(st, id) {
+    return (st.pages || []).some(function (p) {
+      return pageModel.itemsOf(p).some(function (it) { return it.id === id; });
+    }) || (st.dock || []).some(function (it) { return it.id === id; });
+  }
+  resetStore();
+  global.wx.setStorageSync('home_state_v3', storage.defaultState());
+  storage.saveCatalogCache([{ featureId: 'minimalist_timer', published: true }]);
+  const withTimer = storage.loadState();
+  assert.strictEqual(hasIcon(withTimer, 'minimalist_timer'), true, '前置：构造含已上架图标的备份');
+
+  storage.saveCatalogCache([{ featureId: 'minimalist_timer', published: false }]);
+  const parsed = li.parseImportText(storage.exportState(withTimer), storage.currentSystemPolicy());
+  assert.strictEqual(parsed.ok, true, '解析应成功');
+  assert.strictEqual(hasIcon(parsed.state, 'minimalist_timer'), false,
+    '解析阶段就剔除已下架图标，不靠后续 reload 二次删除');
 });
 
 console.log('\n汇总: PASS=' + passed + '  SKIP=' + skipped + '  FAIL=' + failed);

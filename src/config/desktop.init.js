@@ -27,6 +27,8 @@
  *   子图标只允许 miniapp / article / folder，不放 system；id 与 name 仍需全局唯一。
  * system 必填：name（覆盖注册表显示名）；icon/glyph/颜色由注册表提供，不必写。
  *   system 默认 desktop: 1；settings 例外：固定 dock:true、永不隐藏、原位保留。
+ *   ★2026-12-08 起：除 settings 外所有内置功能出厂均为 visible:false，
+ *     是否显示统一由云端 featureCatalog（本机 pay_catalog_cache）决定，出厂配置不再预设上架。
  *   id 必须是 src/registry/system-features.js 里已注册的功能，不能凭空新增。
  *
  * ── 升级语义 ────────────────────────────────────────────────────────
@@ -41,7 +43,7 @@ module.exports = {
 
   icons: [
     // ── 桌面1 ～常用～ ──
-    { id: 'minimalist_timer', kind: 'system', name: '极简定时', desktop: 1 },
+    // 极简定时等内置功能不再出厂预置：由云端上架目录决定显隐（见上方说明）。
 
     // ── Dock ──
     { id: 'settings', kind: 'system', name: '设置', dock: true }
