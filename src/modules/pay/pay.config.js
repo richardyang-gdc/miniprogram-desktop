@@ -14,16 +14,33 @@ module.exports = {
     admin: 'adminConfig'
   },
 
-  // ★v6：商品数组。当前仅一项；featureId 对应内置功能注册 id，scope 是权益范围
+  // ★v6：商品数组（第 10 项决策：每功能独立授权）。featureId 对应内置功能注册 id，
+  //   scope 是权益范围，与 unlock-crypto.js 的 SCOPE_IDS 一一对应（id 通过 icon-action 统一闸门查表）。
+  //   新增受保护功能：此处加一条 + unlock-crypto.js 的 SCOPE_IDS/SCOPE_BY_ID 加一行，管线代码不动（OCP）。
   products: [
     {
       scope: 'layout-tools',
-      featureId: 'restore-import',
+      featureId: 'restore-import',   // 恢复/导入是设置面板入口，不经过 icon-action；scopeId=1
       label: '备份与导入',
-      productId: '',        // MP 后台道具 ID，第二批支付开通后填
-      goodsPrice: 190,      // 分，与 MP 后台道具价一致（价格镜像）
-      priceLabel: '1.9 元',
-      chargeMode: 'pay'     // pay / video / free；运行时以云端 featureCatalog 为准
+      productId: '', goodsPrice: 190, priceLabel: '1.9 元', chargeMode: 'pay'
+    },
+    {
+      scope: 'minimalist_timer',     // scopeId=2；featureId 与 registry/system-features.js 的 id 一致
+      featureId: 'minimalist_timer',
+      label: '极简定时',
+      productId: '', goodsPrice: 0, priceLabel: '', chargeMode: 'pay'
+    },
+    {
+      scope: 'palette',              // scopeId=3
+      featureId: 'palette',
+      label: '调色板',
+      productId: '', goodsPrice: 0, priceLabel: '', chargeMode: 'pay'
+    },
+    {
+      scope: 'idphoto',              // scopeId=4
+      featureId: 'idphoto',
+      label: '证件照',
+      productId: '', goodsPrice: 0, priceLabel: '', chargeMode: 'pay'
     }
   ],
 
@@ -50,8 +67,8 @@ module.exports = {
   //   ★2026-12-08：除 settings 外所有内置功能出厂均 published:false，
   //     上架状态一律以云端目录为准；出厂配置 desktop.init.js 不再预置任何内置功能图标。
   catalogBaseline: [
-    { featureId: 'minimalist_timer', scope: 'layout-tools', published: false, chargeMode: 'free', productId: '', goodsPrice: 0, priceLabel: '' },
-    { featureId: 'palette',           scope: 'layout-tools', published: false, chargeMode: 'free', productId: '', goodsPrice: 0, priceLabel: '' },
-    { featureId: 'idphoto',           scope: 'layout-tools', published: false, chargeMode: 'free', productId: '', goodsPrice: 0, priceLabel: '' }
+    { featureId: 'minimalist_timer', scope: 'minimalist_timer', published: false, chargeMode: 'pay', productId: '', goodsPrice: 0, priceLabel: '' },
+    { featureId: 'palette',          scope: 'palette',          published: false, chargeMode: 'pay', productId: '', goodsPrice: 0, priceLabel: '' },
+    { featureId: 'idphoto',          scope: 'idphoto',          published: false, chargeMode: 'pay', productId: '', goodsPrice: 0, priceLabel: '' }
   ]
 };

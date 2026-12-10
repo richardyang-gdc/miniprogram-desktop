@@ -8,13 +8,24 @@
 const config = require('./admin.config.js');
 const cloudClient = require('../pay/cloud-client.js');
 const gateSwitch = require('../pay/gate-switch.js');
+const runtime = require('../../config/runtime.js');
+
+function noopResult() {
+  // 单机版无系统管理：所有云端后台动作返回"未执行"，绝不发起云调用
+  return Promise.resolve({ ok: false, standalone: true, reason: 'STANDALONE_NO_ADMIN' });
+}
 
 function call(action, payload) {
+  if (runtime.isStandalone()) return noopResult();
   return cloudClient.admin(action, payload);
 }
 
 // 暗号2 / 进入系统管理时调用：云端校验管理员，成功写本机显隐标记
 async function verifyAdmin() {
+  if (runtime.isStandalone()) {
+    try { wx.setStorageSync(config.adminStorageKey, false); } catch (e) {}
+    return false; // 单机版系统管理入口隐藏，无管理员概念
+  }
   const res = await call('verify', {});
   const pass = !!(res && res.ok && res.admin === true);
   try { wx.setStorageSync(config.adminStorageKey, pass); } catch (e) {}
@@ -80,6 +91,7 @@ function setFeatureCatalog(list) {
 
 module.exports = {
   config: config,
+  isStandalone: runtime.isStandalone,
   verifyAdmin: verifyAdmin,
   isAdminLocal: isAdminLocal,
   hasPermission: hasPermission,

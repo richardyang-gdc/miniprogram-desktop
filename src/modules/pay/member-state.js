@@ -40,8 +40,13 @@ function get(scope) {
   return entry;
 }
 
-// 是否在缓存窗口内（24 小时）——仅看时间，不查网
+// 是否有效——按 grant 到期天数优先，白名单来源回退 24 小时 TTL（§5.7）
+// 联机版：token 激活码写入 pay_token_grants（按 e 判到期）；白名单/付费仍用 pay_vip_state 的 24h 兜底。
+// 单机版不走本模块（本地 grant 由 local-state + unlock-crypto 判），此函数仅联机生效。
 function isFresh(scope) {
+  // token 来源优先：token 用户没有 pay_vip_state 白名单记录，必须在 entry 检查之前判定
+  if (hasTokenGrant(scope)) return true;
+  // 白名单 / 付费来源兜底：24 小时窗口（冷启动由云端权威重建）
   const entry = get(scope);
   if (!entry || !entry.vip) return false;
   const syncedAt = Number(entry.syncedAt) || 0;
@@ -81,12 +86,26 @@ function getSource(scope) {
   return entry ? (entry.source || '') : '';
 }
 
+// 是否存在有效的 token 激活码权益（按 grant 的 e 判定，不依赖 pay_vip_state 记录）
+function hasTokenGrant(scope) {
+  try {
+    const tg = wx.getStorageSync('pay_token_grants');
+    if (!tg || !Array.isArray(tg.grants)) return false;
+    const nowDay = Math.floor(Date.now() / 86400000);
+    for (let i = 0; i < tg.grants.length; i++) {
+      if (tg.grants[i].scope === scope && tg.grants[i].e > nowDay) return true;
+    }
+  } catch (e) {}
+  return false;
+}
+
 module.exports = {
   readAll: readAll,
   isVip: isVip,
   isFresh: isFresh,
   get: get,
   getSource: getSource,
+  hasTokenGrant: hasTokenGrant,
   set: set,
   markPendingRenew: markPendingRenew,
   clear: clear

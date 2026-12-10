@@ -4,8 +4,11 @@
  */
 
 const config = require('./pay.config.js');
+const runtime = require('../../config/runtime.js');
 
 function available() {
+  // 单机版：即使 wx.cloud 存在也一律不可用（零云调用的硬闸门）
+  if (runtime.isStandalone()) return false;
   return !!(typeof wx !== 'undefined' && wx.cloud && typeof wx.cloud.callFunction === 'function');
 }
 
@@ -21,8 +24,9 @@ function call(name, data) {
     });
 }
 
-function queryEntitlement(scope) {
-  return call(config.functions.entitlement, { scope: scope });
+function queryEntitlement(scope, extra) {
+  const data = Object.assign({ scope: scope }, extra || {});
+  return call(config.functions.entitlement, data);
 }
 
 function admin(action, payload) {

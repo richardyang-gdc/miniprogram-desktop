@@ -19,6 +19,8 @@ const config = require('./pay.config.js');
 const memberState = require('./member-state.js');
 const cloudClient = require('./cloud-client.js');
 const gateSwitch = require('./gate-switch.js');
+const runtime = require('../../config/runtime.js');
+const localState = require('../../common/local-state.js');
 
 const TOKEN_KEY = config.singleTokenKey;
 
@@ -55,11 +57,21 @@ async function ensureAccess(scope) {
 
   // 0) 总开关：默认直通（零网络）。同时异步校正开关（不阻塞本次放行结果）
   if (!gateSwitch.isEnabled()) {
+    if (runtime.isStandalone()) return { allowed: true, reason: 'GATE_DISABLED' }; // 单机不校正
     gateSwitch.syncFromCloud(); // fire-and-forget：管理员开闸后本机下次进入即生效
     return { allowed: true, reason: 'GATE_DISABLED' };
   }
 
-  // ── 开关已开：走设计 v6 决策树 ──
+  // ── 单机版：闸开 → 本地 grant 判定（零网络，按 scope 独立判到期）──
+  // 委托 local-state.grantValidFor（唯一实现，与权益层 hasAccess 共用，杜约判定漂移）
+  if (runtime.isStandalone()) {
+    if (localState.grantValidFor(scope)) {
+      return { allowed: true, reason: 'LOCAL_GRANT', source: 'local' };
+    }
+    return { allowed: false, reason: 'LOCKED' };
+  }
+
+  // ── 联机版：开关已开，走设计 v6 决策树 ──
 
   // 1) 24 小时内 VIP：直接放行（零网络，保持设计原则）
   if (memberState.isFresh(scope)) {

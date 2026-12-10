@@ -13,6 +13,7 @@
  *   - 不依赖 _openid 自动字段；members.openid 由 adminConfig/payNotify 显式写入
  */
 const cloud = require('wx-server-sdk');
+const unlockCrypto = require('./unlock-crypto.js');
 
 cloud.init({ env: cloud.DYNAMIC_CURRENT_ENV });
 
@@ -87,14 +88,28 @@ exports.main = async function (event) {
     member = null;
   }
 
+  // 3) token 验签（第 7 项：线上接入同一验签，与白名单并行）
+  //    vip = 白名单 active || 有效 token；token 用真 openid 摘要作 uid，前端无法伪造。
+  //    云函数没配 UNLOCK_PUBLIC_KEY 时 token 一律无效，白名单路径不受影响（fail-safe）。
+  let tokenGrants = [];
+  let tokenVip = false;
+  if (event && typeof event.token === 'string' && event.token) {
+    const vr = unlockCrypto.verifyGrant(event.token, { uid: openid, now: Date.now() });
+    if (vr.valid) {
+      tokenVip = true;
+      tokenGrants = (vr.grants || []).filter(function (g) { return g.scope === scope; });
+    }
+  }
+
   return {
     ok: true,
-    vip: !!member,
-    source: member ? (member.source || '') : '',
+    vip: !!member || tokenVip,
+    source: member ? (member.source || '') : (tokenVip ? 'token' : ''),
     openid: openid,
     scope: scope,
     channels: channels,
     catalog: catalog,
-    syncedAt: member ? Date.now() : 0
+    grants: tokenGrants,
+    syncedAt: (member || tokenVip) ? Date.now() : 0
   };
 };

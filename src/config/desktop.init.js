@@ -27,8 +27,10 @@
  *   子图标只允许 miniapp / article / folder，不放 system；id 与 name 仍需全局唯一。
  * system 必填：name（覆盖注册表显示名）；icon/glyph/颜色由注册表提供，不必写。
  *   system 默认 desktop: 1；settings 例外：固定 dock:true、永不隐藏、原位保留。
- *   ★2026-12-08 起：除 settings 外所有内置功能出厂均为 visible:false，
- *     是否显示统一由云端 featureCatalog（本机 pay_catalog_cache）决定，出厂配置不再预设上架。
+ *   ★2026-12-10 方案 A：内置系统功能出厂即列出（visible 由 desktop:N 决定），
+ *     保证「云端不可达 / pay_catalog_cache 缺失」时也有 4 图标可见，不会只剩设置（缺口 B 修复）。
+ *     联机版云端目录可达时仍以 pay_catalog_cache 的 published 覆盖显隐（下架照常生效）；
+ *     单机版不读云端，出厂配置就是最终显隐策略。
  *   id 必须是 src/registry/system-features.js 里已注册的功能，不能凭空新增。
  *
  * ── 升级语义 ────────────────────────────────────────────────────────
@@ -42,8 +44,11 @@ module.exports = {
   ],
 
   icons: [
-    // ── 桌面1 ～常用～ ──
-    // 极简定时等内置功能不再出厂预置：由云端上架目录决定显隐（见上方说明）。
+    // ── 桌面1 ～常用～ ──（系统功能出厂全列出，见上方方案 A 说明）
+    { id: 'minimalist_timer', kind: 'system', name: '极简定时', desktop: 1 },
+    { id: 'palette',          kind: 'system', name: '调色板',   desktop: 1 },
+    { id: 'idphoto',          kind: 'system', name: '证件照',   desktop: 1 },
+    // system_admin 不列：单机版隐藏，联机版由管理员本机标记提升，不进出厂配置。
 
     // ── Dock ──
     { id: 'settings', kind: 'system', name: '设置', dock: true }

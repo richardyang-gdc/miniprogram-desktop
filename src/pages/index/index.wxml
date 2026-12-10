@@ -725,11 +725,43 @@
           </view>
         </view>
       </view>
-      <view class="setting-row">
+      <!-- 联机版：会员状态行；单机版隐藏（解锁态改用下方本机编号/激活入口呈现） -->
+      <view wx:if="{{!standalone}}" class="setting-row">
         <text class="setting-row-label">会员状态：</text>
         <view class="setting-options">
           <text wx:if="{{memberState === 'vip'}}" class="setting-chip-name">VIP</text>
           <view wx:else class="setting-chip" hover-class="setting-chip-hover" catchtap="openActivation">
+            <text class="setting-chip-name">支持 / 激活</text>
+          </view>
+        </view>
+      </view>
+      <view wx:if="{{!standalone && unlockedScopes.length > 0}}" class="setting-row">
+        <text class="setting-row-label">已解锁：</text>
+        <view class="setting-options">
+          <text class="setting-chip-name">{{unlockedScopes.join('、')}}</text>
+        </view>
+      </view>
+      <!-- 单机版：本机编号 / 试用状态 / 已解锁功能，无解锁开关（用户能关的开关不构成控制） -->
+      <view wx:if="{{standalone}}" class="setting-row">
+        <text class="setting-row-label">本机编号：</text>
+        <view class="setting-options">
+          <text class="setting-chip-name">{{localUid}}</text>
+        </view>
+      </view>
+      <view wx:if="{{standalone}}" class="setting-row">
+        <text class="setting-row-label">解锁状态：</text>
+        <view class="setting-options">
+          <text wx:if="{{inTrial}}" class="setting-chip-name">试用期（剩 {{trialDaysLeft}} 天）</text>
+          <text wx:elif="{{standaloneUnlocked.length > 0}}" class="setting-chip-name">已解锁 {{standaloneUnlocked.length}} 项</text>
+          <view wx:else class="setting-chip" hover-class="setting-chip-hover" catchtap="openActivation">
+            <text class="setting-chip-name">输入激活码</text>
+          </view>
+        </view>
+      </view>
+      <view wx:if="{{standalone && !inTrial}}" class="setting-row">
+        <text class="setting-row-label">激活码：</text>
+        <view class="setting-options">
+          <view class="setting-chip" hover-class="setting-chip-hover" catchtap="openActivation">
             <text class="setting-chip-name">支持 / 激活</text>
           </view>
         </view>

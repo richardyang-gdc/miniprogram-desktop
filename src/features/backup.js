@@ -33,24 +33,10 @@ function fillConfirm(page, opts) {
   });
 }
 
-// 未解锁提示：复用页面通用确认面板（confirm-sheet）单按钮形态，不另写弹窗；
-// 无页面上下文（测试 / 非页面调用）退回系统弹窗，保持原有可调用性。
+// 未解锁提示：委托 pay.showLocked（全项目唯一实现，复用 confirm-sheet 单按钮），
+// 与 icon-action 统一管线共用同一套面板与文案，不另写弹窗。
 function showLocked(page) {
-  if (page && typeof page.setData === 'function') {
-    fillConfirm(page, {
-      kind: 'locked',
-      title: '未解锁',
-      content: '恢复与导入功能暂未开放，请联系管理员开通。',
-      okText: '知道了',
-      showCancel: false
-    });
-    return;
-  }
-  wx.showModal({
-    title: '未解锁',
-    content: '恢复与导入功能暂未开放，请联系管理员开通。',
-    showCancel: false
-  });
+  pay.showLocked(page, UNLOCK_SCOPE);
 }
 
 // 入口同步预检（零网络、不丢点击态）：
@@ -60,13 +46,10 @@ function showLocked(page) {
 // 只读本机标记不联网：导入入口必须保留点击态才能调用 wx.chooseMessageFile，
 // 若先走异步云端判定，点击态会丢，选文件框可能唤不起来。
 function entryLocked() {
-  let enabled = false;
-  try { enabled = pay.isGateEnabled(); } catch (e) { return false; } // 闸门自身异常 → 不拦
-  if (!enabled) return false;
-  try {
-    if (pay.memberState.get(UNLOCK_SCOPE)) return false;
-  } catch (e) { return false; }
-  return true;
+  // 统一判定核心（第 14 项 / 缺口 A）：同步 hasAccess 报"本机已知可放行吗"。
+  // 试用期 / 闸门关 / 本机权益命中 → false（放行）；未知或明确无权益 → true（入口拦）。
+  // 不再直读 pay.memberState.get——单机版权益在 local_grants，联机在 pay_vip_state，调用方无感。
+  try { return !pay.hasAccess(UNLOCK_SCOPE); } catch (e) { return false; } // 判定自身异常 → 不拦
 }
 
 // 解锁闸门（末尾兜底，防御深层调用绕过入口预检）：
@@ -74,19 +57,17 @@ function entryLocked() {
 //   - gate 已启用 → 走 pay.requireUnlock 异步判定，异常兜底放行，绝不误伤本机功能。
 // 需要 page 只为在未解锁时用页面滑窗提示（与入口预检同一套 UI）。
 function guardedAction(page, run) {
-  let enabled = false;
-  try { enabled = pay.isGateEnabled(); } catch (e) { enabled = false; }
-  if (!enabled) { run(); return; } // 同步快路径：保持原同步语义
+  // 统一判定核心（第 14 项）：先同步快路径（保持原同步语义、不丢点击态），
+  // 再异步补全未知状态（联机回云端 / 单机判否）。异常兜底放行，绝不误伤本机功能。
+  let known = false;
+  try { known = pay.hasAccess(UNLOCK_SCOPE); } catch (e) { known = true; } // 判定异常 → 视为放行
+  if (known) { run(); return; }
 
-  pay.requireUnlock(UNLOCK_SCOPE, {
-    onLocked: function () {
-      showLocked(page);
-      return false;
-    }
-  }).then(function (allowed) {
+  pay.hasAccessAsync(UNLOCK_SCOPE).then(function (allowed) {
     if (allowed) run();
+    else showLocked(page);
   }).catch(function () {
-    run(); // 闸门自身异常 → 兜底放行，保证本机功能可用
+    run(); // 判定自身异常 → 兜底放行，保证本机功能可用
   });
 }
 

@@ -20,6 +20,8 @@ const manifest = require('../model/manifest.js');
 const desktopInit = require('./desktop-init.js');
 const placeholderCleanup = require('./placeholder-cleanup.js');
 const themesConfig = require('../config/themes.js');
+const runtime = require('../config/runtime.js');
+const localState = require('../common/local-state.js');
 
 const STATE_KEY = 'home_state_v3';
 // 系统管理图标显隐：本机管理员标记（与 modules/admin/admin.config.js 的 adminStorageKey 同值）。
@@ -54,6 +56,8 @@ function pad2(n) {
  */
 function applyAdminPolicy(policy) {
   if (!policy || typeof policy !== 'object') return policy;
+  // 单机版：只读出厂策略，跳过云端目录覆盖与管理员提权（零云依赖，system_admin 因出厂未列而隐藏）
+  if (runtime.isStandalone()) return policy;
   let admin = false;
   try { admin = wx.getStorageSync(ADMIN_FLAG_KEY) === true; } catch (e) { admin = false; }
   // system_admin 始终只管理员可见（独立标记，与上架目录无关）
@@ -182,6 +186,9 @@ function isAuthoritative(state) {
  * 权威 key 合法 → 直接用；否则从旧 key 组装并迁移，落盘回权威 key。
  */
 function loadState() {
+  // 单机版首次启动：写 install_time / local_uid / unlock_enabled（缺失才写，不覆盖；不碰旧 key）
+  // local_unlock_enabled 由发版常量预置（默认 true=第 31 天起需激活码），UI 无修改入口
+  if (runtime.isStandalone()) localState.initIfNeeded(true);
   // 出厂配置：校验失败时 policy 为 undefined，migrate 走原有行为、引擎不启动（零副作用、不白屏）
   const m = manifest.load();
   const policy = applyAdminPolicy(m.ok ? m.systemPolicy : undefined);

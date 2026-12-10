@@ -482,12 +482,12 @@ test('功能上架显隐：所有用户（含管理员）一律按目录显隐�
     }) || (st.dock || []).some(function (it) { return it.id === id; });
   }
 
-  // 出厂基线：仅 settings 显示；其余内置功能一律由云端目录决定，出厂全部隐藏
+  // 方案 A 出厂基线：4 图标全列出（settings + 3 内置功能）；云端目录可达时仍按 published 覆盖。
   const mCfg = manifest.load();
   assert.strictEqual(mCfg.systemPolicy.settings.visible, true, '设置固定显示');
-  assert.strictEqual(mCfg.systemPolicy.minimalist_timer.visible, false, '极简定时出厂不预置，等云端上架');
-  assert.strictEqual(mCfg.systemPolicy.palette.visible, false, '调色板出厂应下架');
-  assert.strictEqual(mCfg.systemPolicy.idphoto.visible, false, '证件照出厂应下架');
+  assert.strictEqual(mCfg.systemPolicy.minimalist_timer.visible, true, '极简定时出厂预置（方案 A）');
+  assert.strictEqual(mCfg.systemPolicy.palette.visible, true, '调色板出厂预置（方案 A）');
+  assert.strictEqual(mCfg.systemPolicy.idphoto.visible, true, '证件照出厂预置（方案 A）');
 
   // launch 占位：点击弹「开发中...」，不加载页面
   let toast = null;
@@ -542,12 +542,12 @@ test('功能上架显隐：所有用户（含管理员）一律按目录显隐�
   st = storage.loadState();
   assert.strictEqual(hasIcon(st, 'minimalist_timer'), true, '普通用户：恢复上架后极简定时应补回');
 
-  // 目录缓存缺失 → 回退出厂基线（仅 settings 显，其余内置功能全部隐藏）
+  // 目录缓存缺失 → 回退方案 A 出厂基线（4 图标全可见，缺口 B 修复）
   resetStore();
   st = storage.loadState();
   assert.strictEqual(hasIcon(st, 'settings'), true, '无缓存：设置仍在 Dock');
-  assert.strictEqual(hasIcon(st, 'minimalist_timer'), false, '无缓存：极简定时不再出厂预置');
-  assert.strictEqual(hasIcon(st, 'palette'), false, '无缓存：调色板按出厂基线隐藏');
+  assert.strictEqual(hasIcon(st, 'minimalist_timer'), true, '无缓存：极简定时按出厂基线可见');
+  assert.strictEqual(hasIcon(st, 'palette'), true, '无缓存：调色板按出厂基线可见');
 
   // 配置签名不受运行时上架显隐影响
   assert.strictEqual(manifest.load().signature, mCfg.signature, '上架显隐不应改变配置签名');
@@ -2816,15 +2816,16 @@ test('阶段5：错误文案逐字不变（与重构前基线一致）', functio
     'settings 不允许隐藏（设置面板唯一入口）');
 });
 
-test('阶段5：归一化结果与签名固定（出厂默认只留设置的基线签名 m8meky7）', function () {
+test('阶段5：归一化结果与签名固定（方案 A 出厂 4 图标基线签名 m1gbmb4）', function () {
   const m = require('../src/model/manifest.js');
   const loaded = m.load();
   assert.strictEqual(loaded.ok, true, loaded.error || '');
   // 出厂配置 id 全部改 GUID 字面量（2026-12-05）签名 m902tls→my5wgt4；
   // 内置 timer 改名 minimalist_timer 后 mtg16s3（2026-12-05）；
   // 2026-12-06 提审版清空 12 个第三方小程序 + 5 篇文章、只留桌面1，签名 mydyn68；
-  // 2026-12-08 出厂默认改为只留 settings（内置功能全由云端目录决定），签名 m8meky7。
-  assert.strictEqual(loaded.signature, 'm8meky7', '签名应逐字保持当前出厂基线值');
+  // 2026-12-08 出厂默认改为只留 settings（内置功能全由云端目录决定），签名 m8meky7；
+  // 2026-12-10 方案 A：出厂补全极简定时/调色板/证件照 3 个系统功能（4 图标），签名 m1gbmb4。
+  assert.strictEqual(loaded.signature, 'm1gbmb4', '签名应逐字保持当前出厂基线值');
   assert.strictEqual(m.signatureOf(loaded.config), loaded.signature);
 
   // 文件夹嵌套仍合法（folder.inFolder=true 的防回归探针）
@@ -3007,7 +3008,7 @@ console.log('\n[粘贴链接自动提取名称]');
       const made = appItem.sync(appItem.fromLegacy(systemFeatures.makeItem(def)));
       assert.strictEqual(made.importId, IMPORT_IDS[id], id + ' 的图标对象应带固化 importId');
     });
-    assert.strictEqual(manifest.load().signature, 'm8meky7', '清空预置图标基线签名');
+    assert.strictEqual(manifest.load().signature, 'm1gbmb4', '方案 A 出厂 4 图标基线签名');
   });
 
   test('阶段1：importKey 注册表——6 个 handler 全声明，各类型键规则正确', function () {
@@ -3180,7 +3181,7 @@ console.log('\n[粘贴链接自动提取名称]');
     const s = stateOf([pageModel.create([item('A', 'LA')], { name: '桌面1' })]);
     const parsed = li.parseImportText(storage.exportState(s));
     assert.strictEqual(parsed.ok, true);
-    assert.strictEqual(parsed.state.features[manifest.FEATURE_KEY].signature, 'm8meky7');
+    assert.strictEqual(parsed.state.features[manifest.FEATURE_KEY].signature, 'm1gbmb4');
     assert.strictEqual(parsed.state.features[placeholderCleanup.CLEANUP_KEY].done, true);
     assert.strictEqual(parsed.state.version, 4);
     assert.strictEqual(global.wx.getStorageSync(storage.STATE_KEY), '', '不落盘');
@@ -4450,10 +4451,12 @@ test('未解锁拦截前移：点「恢复」「导入」当场拦，不等到�
   const entryBody = backupJs
     .slice(backupJs.indexOf('function entryLocked'), backupJs.indexOf('function guardedAction'))
     .split('\n').filter(function (line) { return line.trim().indexOf('//') !== 0; }).join('\n'); // 去掉注释，只断言真实代码
-  assert.ok(/pay\.memberState\.get\(UNLOCK_SCOPE\)/.test(entryBody), '预检只读本机 VIP 标记');
+  // 缺口 A 修复（P1）：预检改调统一判定核心 hasAccess，不再直读 pay.memberState.get
+  assert.ok(/pay\.hasAccess\(UNLOCK_SCOPE\)/.test(entryBody), '预检走统一判定核心 hasAccess');
+  assert.strictEqual(/pay\.memberState\.get|pay\.isGateEnabled/.test(entryBody), false,
+    '预检不再直读 VIP 标记 / 闸门开关（模式差异封装在判定核心内）');
   assert.strictEqual(/queryEntitlement|requireUnlock|await |\.then\(/.test(entryBody), false,
     '预检不联网、不异步（导入需保留点击态才能调 chooseMessageFile）');
-  assert.ok(/pay\.isGateEnabled\(\)/.test(entryBody), '预检先看闸门开关');
 
   // 恢复：入口即拦，拦在读取备份列表之前
   const restoreBody = backupJs.slice(backupJs.indexOf('function doRestore'), backupJs.indexOf('function pickRestore'));
@@ -4467,11 +4470,13 @@ test('未解锁拦截前移：点「恢复」「导入」当场拦，不等到�
   assert.ok(importBody.indexOf('entryLocked()') < importBody.indexOf('pickAndReadFile'),
     '拦截发生在选文件框之前');
 
-  // 末尾异步判定保留为第二道防线（过期/伪造本机标记仍会被云端拦下）
-  assert.ok(/function guardedAction/.test(backupJs) && /pay\.requireUnlock\(UNLOCK_SCOPE/.test(backupJs),
-    '末尾 async 兜底仍在');
-  assert.strictEqual((backupJs.match(/pay\.memberState\.get\(UNLOCK_SCOPE\)/g) || []).length, 1,
-    '预检逻辑只有一份，避免多处漂移');
+  // 末尾异步判定保留为第二道防线，改调统一判定核心 hasAccessAsync（第 14 项契约）
+  assert.ok(/function guardedAction/.test(backupJs) && /pay\.hasAccessAsync\(UNLOCK_SCOPE/.test(backupJs),
+    '末尾 async 兜底走 hasAccessAsync');
+  // 缺口 A：backup.js 真实代码不再直读 pay.memberState.get（注释里的说明不算）
+  const backupCode = backupJs.split('\n').filter(function (l) { return l.trim().indexOf('//') !== 0; }).join('\n');
+  assert.strictEqual((backupCode.match(/pay\.memberState\.get/g) || []).length, 0,
+    'backup.js 无 pay.memberState.get 直读（缺口 A）');
   // 文案统一「未解锁」，不再出现旧文案
   assert.strictEqual(backupJs.indexOf('尚未解锁'), -1, '旧文案「尚未解锁」已清掉');
 });
@@ -4569,7 +4574,7 @@ test('白名单管理：真删除 + 停用/启用开关（记录保留可反复�
   assert.ok(pageWxml.indexOf('已停用</text>') > -1, '停用徽标文案与按钮一致');
 });
 
-test('出厂默认只有设置：内置功能一律由云端目录决定显隐', function () {
+test('方案 A 出厂 4 图标：目录缺失时全可见，目录可达时按 published 覆盖', function () {
   const fs = require('fs');
   const cfgJs = fs.readFileSync('src/config/desktop.init.js', 'utf8');
   const payCfg = require('../src/modules/pay/pay.config.js');
@@ -4577,13 +4582,13 @@ test('出厂默认只有设置：内置功能一律由云端目录决定显隐',
 
   assert.strictEqual(m.ok, true, m.error || '');
   assert.strictEqual(m.systemPolicy.settings.visible, true, '设置固定可见');
-  Object.keys(m.systemPolicy).forEach(function (id) {
-    if (id === 'settings') return;
-    assert.strictEqual(m.systemPolicy[id].visible, false, id + ' 出厂不预置');
+  ['minimalist_timer', 'palette', 'idphoto'].forEach(function (id) {
+    assert.strictEqual(m.systemPolicy[id].visible, true, id + ' 出厂预置（方案 A，缺口 B 修复）');
   });
-  assert.strictEqual((cfgJs.match(/kind: 'system'/g) || []).length, 1, '出厂配置只剩设置一个系统图标');
+  assert.strictEqual((cfgJs.match(/kind: 'system'/g) || []).length, 4, '出厂配置 4 个系统图标');
+  // catalogBaseline 的 published 只影响管理页列表默认视觉，不影响显隐回退（方案 A 靠出厂策略兜底）
   payCfg.catalogBaseline.forEach(function (row) {
-    assert.strictEqual(row.published, false, row.featureId + ' 出厂基线未上架');
+    assert.strictEqual(row.published, false, row.featureId + ' 基线未上架（不参与显隐回退）');
   });
 
   function hasIcon(st, id) {
@@ -4591,18 +4596,26 @@ test('出厂默认只有设置：内置功能一律由云端目录决定显隐',
       return pageModel.itemsOf(p).some(function (it) { return it.id === id; });
     }) || (st.dock || []).some(function (it) { return it.id === id; });
   }
+  // 缺口 B 核心：catalog 缺失（断网 / 未同步）时，新装按出厂策略 4 图标全可见
   resetStore();
   let st = storage.loadState();
   assert.strictEqual(hasIcon(st, 'settings'), true, '新装：设置在 Dock');
-  assert.strictEqual(hasIcon(st, 'minimalist_timer'), false, '新装：极简定时不出现');
-  assert.strictEqual(hasIcon(st, 'palette'), false, '新装：调色板不出现');
+  assert.strictEqual(hasIcon(st, 'minimalist_timer'), true, '新装无目录：极简定时仍可见（缺口 B 修复）');
+  assert.strictEqual(hasIcon(st, 'palette'), true, '新装无目录：调色板仍可见');
+  assert.strictEqual(hasIcon(st, 'idphoto'), true, '新装无目录：证件照仍可见');
 
-  // 云端上架后，下次 loadState 补回桌面（已有权威 state 走 sync，不被 full 重建覆盖）
+  // 目录可达时按 published 覆盖：下架的隐藏、上架的保留
   resetStore();
   global.wx.setStorageSync('home_state_v3', storage.defaultState());
-  storage.saveCatalogCache([{ featureId: 'minimalist_timer', published: true }]);
+  storage.saveCatalogCache([
+    { featureId: 'minimalist_timer', published: false },
+    { featureId: 'palette', published: true },
+    { featureId: 'idphoto', published: false }
+  ]);
   st = storage.loadState();
-  assert.strictEqual(hasIcon(st, 'minimalist_timer'), true, '目录上架：极简定时补回');
+  assert.strictEqual(hasIcon(st, 'minimalist_timer'), false, '目录下架：极简定时隐藏');
+  assert.strictEqual(hasIcon(st, 'palette'), true, '目录上架：调色板保留');
+  assert.strictEqual(hasIcon(st, 'idphoto'), false, '目录下架：证件照隐藏');
 });
 
 test('重置路径：落盘前按上架目录归一化，不再靠页面 reload 二次删除', function () {
@@ -4660,6 +4673,120 @@ test('导入路径：parseImportText 接当前上架策略，解析时就剔除�
   assert.strictEqual(parsed.ok, true, '解析应成功');
   assert.strictEqual(hasIcon(parsed.state, 'minimalist_timer'), false,
     '解析阶段就剔除已下架图标，不靠后续 reload 二次删除');
+});
+
+test('P0 模式开关：runtime.js 唯一形态开关，无 reviewMode，默认联机', function () {
+  const runtime = require('../src/config/runtime.js');
+  assert.ok(runtime.mode === 'online' || runtime.mode === 'standalone', 'mode 只能是 online/standalone');
+  assert.strictEqual(runtime.mode, 'online', '默认联机版（切单机需手工改一行发版）');
+  assert.strictEqual(runtime.isStandalone(), runtime.mode === 'standalone', 'isStandalone 与 mode 一致');
+  assert.strictEqual(runtime.cloudAllowed(), runtime.mode === 'online', 'cloudAllowed 与 mode 一致');
+  assert.strictEqual(Object.prototype.hasOwnProperty.call(runtime, 'reviewMode'), false,
+    'reviewMode 已废弃（第六轮），不得复活');
+  // app.js 单机跳过云初始化：源码里 wx.cloud.init 受 runtime.cloudAllowed() 守护
+  const appJs = fsRead('src/app.js');
+  assert.ok(/require\('\.\/config\/runtime\.js'\)/.test(appJs), 'app.js 引入 runtime');
+  assert.ok(/runtime\.cloudAllowed\(\)[\s\S]{0,80}wx\.cloud\.init/.test(appJs),
+    'wx.cloud.init 受 cloudAllowed 守护，单机版零云初始化');
+  function fsRead(p) { return require('fs').readFileSync(p, 'utf8'); }
+});
+
+test('P1 统一判定核心：hasAccess/hasAccessAsync/isInTrial 单一实现，backup 不再直读权益', function () {
+  const fs = require('fs');
+  const payJs = fs.readFileSync('src/modules/pay/index.js', 'utf8');
+  const gateJs = fs.readFileSync('src/modules/pay/gate-switch.js', 'utf8');
+  const localJs = fs.readFileSync('src/common/local-state.js', 'utf8');
+  const cloudJs = fs.readFileSync('src/modules/pay/cloud-client.js', 'utf8');
+  const adminJs = fs.readFileSync('src/modules/admin/index.js', 'utf8');
+
+  assert.ok(/function hasAccess\(scope\)/.test(payJs), 'hasAccess 同步快路径存在');
+  assert.ok(/function hasAccessAsync\(scope\)/.test(payJs), 'hasAccessAsync 异步补全存在');
+  assert.ok(/function isInTrial\(\)/.test(localJs), 'isInTrial 只在 local-state.js 定义一次');
+  // 闸门层单机走 localState.isGateEnabled()（其内部调 isInTrial），不自算时间窗
+  const gateCode = gateJs.split('\n').filter(function (l) { return l.trim().indexOf('*') !== 0 && l.trim().indexOf('//') !== 0; }).join('\n');
+  assert.ok(/localState\.isGateEnabled\(\)/.test(gateCode), '闸门层单机委托 local-state.isGateEnabled');
+  assert.strictEqual(/local_install_time|TRIAL_MS|Date\.now\(\)[\s\S]{0,60}install/.test(gateCode), false,
+    '闸门层无第二处试用期时间窗计算（DRY，单一实现在 local-state）');
+  assert.ok(/localState\.isInTrial\(\)/.test(payJs), '权益层调 isInTrial（两处共用单一实现）');
+  // 单机零云调用硬闸门
+  assert.ok(/runtime\.isStandalone\(\)[\s\S]{0,40}return false/.test(cloudJs), 'cloud-client 单机 available=false');
+  assert.ok(/runtime\.isStandalone\(\)[\s\S]{0,60}noopResult|noopResult/.test(adminJs), 'admin 单机 no-op');
+  // 5 个本地 key 齐全
+  ['local_install_time','local_unlock_enabled','local_uid','local_grants','local_max_seen'].forEach(function (k) {
+    assert.ok(localJs.indexOf(k) > -1, '本地 key ' + k + ' 存在');
+  });
+});
+
+test('P1 三路分派 + 单机隐藏管理页 + 激活窗复用', function () {
+  const fs = require('fs');
+  const pageJs = fs.readFileSync('src/pages/index/index.js', 'utf8');
+  const pageWxml = fs.readFileSync('src/pages/index/index.wxml', 'utf8');
+  const payFeatureJs = fs.readFileSync('src/features/pay.js', 'utf8');
+
+  assert.ok(/kind === 'openid'/.test(pageJs), '暗号1 分支');
+  assert.ok(/kind === 'admin'/.test(pageJs), '暗号2 分支');
+  assert.ok(/payFeature\.confirmToken\(text\)/.test(pageJs), '第三路 token 验签分支');
+  assert.ok(/runtime\.isStandalone\(\)[\s\S]{0,80}return \{ handled: false/.test(payFeatureJs), '单机屏蔽暗号2');
+  assert.ok(pageWxml.indexOf('activationPanel') > -1 && pageWxml.indexOf('bottom-sheet') > -1,
+    '激活窗复用 bottom-sheet，两版共用');
+  assert.ok(/wx:if="\{\{!standalone\}\}"/.test(pageWxml), '联机会员行按 standalone 隐藏');
+  const wxmlCode = pageWxml.split('\n').filter(function (l) { return l.trim().indexOf('<!--') !== 0; }).join('\n');
+  assert.strictEqual((wxmlCode.match(/解锁开关|本地解锁/g) || []).length, 0, '单机设置面板无解锁开关（真实代码）');
+  // mode 与 app.json 一致性：当前默认 online 必须保留 system-admin 注册（切单机时才移除）
+  const runtime = require('../src/config/runtime.js');
+  const appJson = JSON.parse(fs.readFileSync('src/app.json', 'utf8'));
+  const hasAdminPage = appJson.pages.indexOf('pages/system-admin/index') > -1;
+  if (runtime.isStandalone()) {
+    assert.strictEqual(hasAdminPage, false, '单机态 app.json 必须移除 system-admin（扫包）');
+  } else {
+    assert.strictEqual(hasAdminPage, true, '联机态 app.json 保留 system-admin');
+  }
+});
+
+test('P1 评审修复：token 权益不依赖 VIP 记录 + grant 判定单一实现', function () {
+  const fs = require('fs');
+  const ms = require('../src/modules/pay/member-state.js');
+  const payJs = fs.readFileSync('src/modules/pay/index.js', 'utf8');
+  const gateJs = fs.readFileSync('src/modules/pay/unlock-gate.js', 'utf8');
+  const localJs = fs.readFileSync('src/common/local-state.js', 'utf8');
+
+  // Bug 2：token 用户无 pay_vip_state 记录时仍有效（hasTokenGrant 先于 entry 检查）
+  resetStore();
+  const futureDay = Math.floor(Date.now() / 86400000) + 30;
+  global.wx.setStorageSync('pay_token_grants', { grants: [{ scope: 'layout-tools', e: futureDay }] });
+  assert.strictEqual(ms.hasTokenGrant('layout-tools'), true, 'token grant 独立生效');
+  assert.strictEqual(ms.isFresh('layout-tools'), true, '无 VIP 记录时 token 仍判有效（评审 bug 修复）');
+  assert.strictEqual(ms.hasTokenGrant('palette'), false, '其它 scope 不误放行');
+  global.wx.removeStorageSync('pay_token_grants');
+
+  // grant 判定单一实现：local-state.grantValidFor 是唯一实现，两处都委托它
+  assert.ok(/function grantValidFor\(scope\)/.test(localJs), 'grantValidFor 定义在 local-state');
+  assert.ok(/localState\.grantValidFor\(scope\)/.test(payJs), 'pay.hasAccess 委托 grantValidFor');
+  assert.ok(/localState\.grantValidFor\(scope\)/.test(gateJs), 'unlock-gate 委托 grantValidFor');
+  assert.strictEqual((gateJs.match(/SCOPE_IDS|verifyGrant|getGrants/g) || []).length, 0,
+    'unlock-gate 无自算 grant 逻辑（DRY）');
+
+  // 占位公钥是合法 65 字节点（fail-safe 也不会因格式错误被忽略）
+  const uc = require('../src/common/unlock-crypto.js');
+  const pub = require('../src/common/unlock-public-key.js').PUBLIC_KEY_B64URL;
+  assert.strictEqual(uc.b64urlToBytes(pub).length, 65, '占位公钥是合法 65 字节未压缩点');
+});
+
+test('P3 审核态双形态直通：联机云端关闸 / 单机新装试用期，所有 scope 点开即放行', function () {
+  // 联机版（当前默认 online）：闸门关（pay_gate_enabled 缺省/false）→ hasAccess 全 true
+  const runtime = require('../src/config/runtime.js');
+  const pay = require('../src/modules/pay/index.js');
+  resetStore();
+  if (!runtime.isStandalone()) {
+    assert.strictEqual(pay.isGateEnabled(), false, '联机默认闸关（提审前云端关闸同效）');
+    ['layout-tools', 'minimalist_timer', 'palette', 'idphoto'].forEach(function (s) {
+      assert.strictEqual(pay.hasAccess(s), true, '联机审核态 ' + s + ' 直通');
+    });
+    assert.strictEqual(pay.hasAccessAsync('palette') instanceof Promise, true, '异步补全返回 Promise');
+  }
+  // 静态断言：两版都不含 reviewMode 代码开关（过审靠云端闸 / 试用期，不靠写死直通）
+  const rtJs = require('fs').readFileSync('src/config/runtime.js', 'utf8');
+  assert.strictEqual(/reviewMode\s*[:=]/.test(rtJs), false, 'runtime.js 无 reviewMode 字段定义（注释里的说明不算）');
 });
 
 console.log('\n汇总: PASS=' + passed + '  SKIP=' + skipped + '  FAIL=' + failed);

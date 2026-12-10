@@ -49,6 +49,13 @@ Page({
     let h = 20;
     try { h = wx.getSystemInfoSync().statusBarHeight || 20; } catch (e) {}
     this.setData({ statusBarHeight: h });
+    // 单机版兜底：系统管理页不该可达（app.json 已移除注册、入口隐藏）。
+    // 万一被深链/旧分包带进来，直接返回首页，绝不发起任何云调用。
+    if (admin.isStandalone && admin.isStandalone()) {
+      wx.showToast({ title: '当前版本无此功能', icon: 'none' });
+      setTimeout(function () { wx.navigateBack({ delta: 1, fail: function () { wx.reLaunch({ url: '/pages/index/index' }); } }); }, 800);
+      return;
+    }
     this.reload();
   },
 

@@ -220,7 +220,15 @@ Page({
     themePanel: false,
     // 会员状态（读本机 VIP 标记，零网络）：'vip' | 'none'
     memberState: 'none',
-    // 激活窗口（暗号载体）：暗号1 复制 openid / 暗号2 进系统管理
+    // 联机版已解锁功能名列表（多 scope，第 10 项）
+    unlockedScopes: [],
+    // 单机版状态（运行时按 runtime.mode 决定，联机版恒 false/空）
+    standalone: false,
+    localUid: '',
+    trialDaysLeft: 0,
+    inTrial: false,
+    standaloneUnlocked: [],
+    // 激活窗口（暗号载体）：暗号1 复制 uid / 暗号2 进系统管理（单机隐藏）/ 其它当激活码验签
     activationPanel: false,
     activationInput: '',
     // 导出/分享：点「分享」后复用通用底部滑出面板，默认 wedeskbackup-YYMMDDhhmmss
@@ -324,7 +332,12 @@ Page({
       })
     });
     this._applyThemeBg(this.data.theme);
-    // 冷启动静默同步云端：首屏先用本机缓存快速渲染，云端目录/开关有变化再无感重建。
+    // 单机版：零云调用，直接刷新本机状态（本机编号 / 试用天数 / 已解锁功能）
+    if (payFeature && payFeature.pay && payFeature.pay.isStandalone && payFeature.pay.isStandalone()) {
+      payFeature.refreshMemberState(this);
+      return;
+    }
+    // 联机版冷启动静默同步云端：首屏先用本机缓存快速渲染，云端目录/开关有变化再无感重建。
     // 点微信右上角「…→重新进入」会重走 onLoad，因此重新进入即从云端读。
     this._syncCloudState();
   },
@@ -335,6 +348,8 @@ Page({
   _syncCloudState() {
     const that = this;
     if (!payFeature || !payFeature.pay || typeof payFeature.pay.refreshFromCloud !== 'function') return;
+    // 单机版零云调用：refreshFromCloud 内部也会短路，这里提前 return 不触发任何 wx.cloud
+    if (payFeature.pay.isStandalone && payFeature.pay.isStandalone()) return;
     payFeature.pay.refreshFromCloud(payFeature.SCOPE).then(function (res) {
       if (!res || !res.ok) return;
       // VIP 标记已在 refreshFromCloud 里按云端结果校正，刷新设置面板显示（本机标记，零网络）
@@ -1544,7 +1559,7 @@ Page({
     }
     that._activationBusy = true;
     if (parsed.kind === 'openid') {
-      // 暗号1：复制本机 openid（家人发给管理员）。
+      // 暗号1：复制本机 uid（联机=openid / 单机=本机 UUID），发给管理员换激活码。
       // wx.setClipboardData 自带「内容已复制」系统 toast（不可关闭/改文案），
       // 这里不再叠加自定义 toast，避免一闪弹两次。
       payFeature.copyOpenid().then(function () {
@@ -1556,19 +1571,32 @@ Page({
       });
       return;
     }
-    // 暗号2：校验管理员 → 显示系统管理入口（进入独立页面）
-    adminModule.verifyAdmin().then(function (pass) {
-      that._activationBusy = false;
-      that.closeActivation();
-      if (pass) {
-        wx.navigateTo({ url: '/pages/system-admin/index' });
-      } else {
+    if (parsed.kind === 'admin') {
+      // 暗号2：校验管理员 → 系统管理入口（单机版 resolvePhrase 已屏蔽此分支，不可达）
+      adminModule.verifyAdmin().then(function (pass) {
+        that._activationBusy = false;
+        that.closeActivation();
+        if (pass) {
+          wx.navigateTo({ url: '/pages/system-admin/index' });
+        } else {
+          wx.showToast({ title: '请输入有效的激活码', icon: 'none' });
+        }
+      }).catch(function () {
+        that._activationBusy = false;
         wx.showToast({ title: '请输入有效的激活码', icon: 'none' });
-      }
-    }).catch(function () {
-      that._activationBusy = false;
+      });
+      return;
+    }
+    // 第三路：非暗号 → 当作激活码 token 验签（联机/单机共用同一函数）
+    const res = payFeature.confirmToken(text);
+    that._activationBusy = false;
+    if (res.ok) {
+      that.closeActivation();
+      payFeature.refreshMemberState(that); // 刷新已解锁功能 / 会员状态
+      wx.showToast({ title: '激活成功', icon: 'success' });
+    } else {
       wx.showToast({ title: '请输入有效的激活码', icon: 'none' });
-    });
+    }
   },
   closeThemePanel() {
     themeFeature.close(this);
