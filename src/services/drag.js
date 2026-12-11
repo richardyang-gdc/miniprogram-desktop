@@ -421,15 +421,29 @@ function onItemTouchEnd(page, e) {
 
   // 切换到其他桌面
   if (targetPage !== fromPage) {
-    const moved = target.splice(fromIndex, 1)[0];
+    const destPage = pageModel.itemsOf(pages[targetPage]);
     let dest = targetPage;
-    const destPage = pageModel.itemsOf(pages[dest]);
+    let moved;
     if (destPage.length >= HOME_PAGE_SIZE) {
-      pages.splice(dest + 1, 0, page._newPage([moved], dest + 1));
-      dest += 1;
+      // 目标满：不新建桌面，往后找第一个空闲桌面（跳过源页）。都没有则图标留原页并提示。
+      let free = -1;
+      for (let i = targetPage + 1; i < pages.length; i++) {
+        if (i === fromPage) continue;
+        if (pageModel.itemsOf(pages[i]).length < HOME_PAGE_SIZE) { free = i; break; }
+      }
+      if (free < 0) {
+        page.setData(reset);
+        if (wx.showToast) wx.showToast({ title: '桌面已满20个图标', icon: 'none' });
+        return;
+      }
+      moved = target.splice(fromIndex, 1)[0];
+      pageModel.itemsOf(pages[free]).push(moved);
+      dest = free;
     } else {
+      moved = target.splice(fromIndex, 1)[0];
       destPage.push(moved);
     }
+    // 源页被拖空则移除（保留至少一页），页码随之前移
     if (!target.length && pages.length > 1) {
       pages.splice(fromPage, 1);
       if (fromPage < dest) dest -= 1;
@@ -582,7 +596,10 @@ function onFolderItemTouchEnd(page, e) {
   _moveFolderItemToDesktop(page, s.id, point, reset);
 }
 
-// 把文件夹内图标移到桌面：按松手位置插入当前桌面槽位；文件夹空了则清理
+// 把文件夹内图标移到桌面：优先追加到当前桌面末尾。
+// - 拖空了文件夹：先删空文件夹腾格，再落到当前桌面末尾（不会误判满页）。
+// - 文件夹还有其它图标且当前桌面已满：放到「后面的空闲桌面」，绝不新建桌面。
+//   没有空闲桌面：图标留在文件夹，提示桌面已满（用户约定，不新建、不丢图标）。
 function _moveFolderItemToDesktop(page, id, point, reset) {
   const f = page.data.folder;
   if (!f) { page.setData(reset); return; }
@@ -592,16 +609,11 @@ function _moveFolderItemToDesktop(page, id, point, reset) {
   const state = page._folderStateWith(f);
   let pages = state.pages;
   let dock = state.dock;
-
-  let insertAt = -1;
-  if (point && page._rects && page._rects.length) {
-    const judge = page._judgePoint(point.x, point.y);
-    insertAt = page._findDropIndex(judge.x, judge.y, -1);
-  }
-  const dest = page._placeOnCurrentPage(pages, moved, insertAt);
-
   const emptied = !f.children.length;
+
+  let dest;
   if (emptied) {
+    // 先摘掉空文件夹（桌面 + Dock 两侧），并收掉因此变空的页（至少保留一页）
     pages = pages.map(function (p) {
       return {
         id: p.id,
@@ -611,13 +623,32 @@ function _moveFolderItemToDesktop(page, id, point, reset) {
     }).filter(function (p) { return p.items.length > 0; });
     if (!pages.length) pages = [page._newPage([])];
     dock = dock.filter(function (it) { return it.id !== f.id; });
+    dest = page._placeOnCurrentPage(pages, moved, -1);
+  } else {
+    // 文件夹非空：当前桌面满则找后面的空闲桌面，不新建
+    let cur = page.data.currentPage;
+    if (cur < 0 || cur >= pages.length) cur = pages.length - 1;
+    const curItems = pages[cur] ? pageModel.itemsOf(pages[cur]) : [];
+    if (curItems.length >= HOME_PAGE_SIZE) {
+      dest = page._placeOnFreePage(pages, moved, cur);
+      if (dest < 0) {
+        // 没有空闲桌面：图标放回文件夹原位，提示，不改布局
+        f.children.splice(idx, 0, moved);
+        page.setData(reset);
+        if (wx.showToast) wx.showToast({ title: '桌面已满20个图标', icon: 'none' });
+        return;
+      }
+    } else {
+      dest = page._placeOnCurrentPage(pages, moved, -1);
+    }
   }
 
   page.setData(reset);
-  page._commit(pages, dock, { current: Math.min(dest, pages.length - 1) });
   if (emptied) {
+    page._commit(pages, dock, { current: Math.min(dest, pages.length - 1) });
     page.setFolder(null);
   } else {
+    page._commit(pages, dock, { current: dest });
     page.setFolder(f, { editing: true, current: page.data.folderCurrent });
   }
   if (wx.vibrateShort) wx.vibrateShort({ type: 'medium' });

@@ -583,6 +583,8 @@ Page({
   },
 
   // 把图标放到用户当前看到的桌面（满页则在其后新建一页），返回落点页
+  // insertAt < 0（含 -1）或非数字 = 追加到末尾；只有 >=0 才是明确插入槽位。
+  // ★原实现把 -1 当数字 clamp 到 0，导致"移到末尾"实际插到了最前面。
   _placeOnCurrentPage(pages, item, insertAt) {
     let dest = this.data.currentPage;
     if (dest < 0 || dest >= pages.length) dest = pages.length - 1;
@@ -592,9 +594,24 @@ Page({
       pages.splice(dest + 1, 0, this._newPage([item], dest + 1));
       return dest + 1;
     }
-    const at = Math.max(0, Math.min(typeof insertAt === 'number' ? insertAt : items.length, items.length));
+    const hasSlot = typeof insertAt === 'number' && insertAt >= 0;
+    const at = hasSlot ? Math.min(insertAt, items.length) : items.length;
     items.splice(at, 0, item);
     return dest;
+  },
+
+  // 把图标放到 fromIndex 之后第一个没满（<20）的桌面末尾，返回落点页；都满了返回 -1。
+  // 用于「当前桌面已满、但不能新建桌面」的场景（文件夹图标拖出、跨桌面拖入）。
+  // 只往后找：用户要的是「自动放到后面的空闲桌面」，不回头塞前面的页。
+  _placeOnFreePage(pages, item, fromIndex) {
+    for (let i = fromIndex + 1; i < pages.length; i++) {
+      const items = pageModel.itemsOf(pages[i]);
+      if (items.length < HOME_PAGE_SIZE) {
+        items.push(item);
+        return i;
+      }
+    }
+    return -1;
   },
 
   measureRects() {
@@ -2010,8 +2027,10 @@ Page({
       const state = this._folderStateWith(f);
       let pages = state.pages;
       let dock = state.dock;
-      const dest = this._placeOnCurrentPage(pages, moved, -1);
-      if (!f.children.length) {
+      const emptied = !f.children.length;
+      let dest;
+      if (emptied) {
+        // 拖空文件夹：先删空文件夹腾格，再追加到当前桌面末尾
         pages = pages.map(function (page) {
           return {
             id: page.id,
@@ -2021,10 +2040,27 @@ Page({
         }).filter(function (page) { return page.items.length > 0; });
         if (!pages.length) pages = [this._newPage([])];
         dock = dock.filter(function (it) { return it.id !== f.id; });
-        this._commit(pages, dock, { current: Math.min(dest, pages.length - 1) });
+        dest = this._placeOnCurrentPage(pages, moved, -1);
+      } else {
+        // 文件夹非空：当前桌面满则找后面的空闲桌面，不新建
+        let cur = this.data.currentPage;
+        if (cur < 0 || cur >= pages.length) cur = pages.length - 1;
+        const curItems = pages[cur] ? pageModel.itemsOf(pages[cur]) : [];
+        if (curItems.length >= HOME_PAGE_SIZE) {
+          dest = this._placeOnFreePage(pages, moved, cur);
+          if (dest < 0) {
+            f.children.splice(idx, 0, moved);
+            wx.showToast({ title: '桌面已满20个图标', icon: 'none' });
+            return;
+          }
+        } else {
+          dest = this._placeOnCurrentPage(pages, moved, -1);
+        }
+      }
+      this._commit(pages, dock, { current: Math.min(dest, pages.length - 1) });
+      if (emptied) {
         this.setFolder(null);
       } else {
-        this._commit(pages, dock, { current: dest });
         this.setFolder(f, { editing: false });
       }
     } else if (index === 1) {

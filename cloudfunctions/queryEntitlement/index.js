@@ -94,10 +94,16 @@ exports.main = async function (event) {
   let tokenGrants = [];
   let tokenVip = false;
   if (event && typeof event.token === 'string' && event.token) {
-    const vr = unlockCrypto.verifyGrant(event.token, { uid: openid, now: Date.now() });
+    const now = Date.now();
+    const vr = unlockCrypto.verifyGrant(event.token, { uid: openid, now: now });
     if (vr.valid) {
-      tokenVip = true;
-      tokenGrants = (vr.grants || []).filter(function (g) { return g.scope === scope; });
+      // verifyGrant.valid 只表示「码里至少有一个 scope 未过期」，不能据此放行所有 scope。
+      // 必须按本次请求的 scope 再判一次到期：一码多功能中已过期的那个 scope 仍应被拒。
+      const today = unlockCrypto.dayNumber(now);
+      tokenGrants = (vr.grants || []).filter(function (g) {
+        return g.scope === scope && typeof g.e === 'number' && g.e > today;
+      });
+      tokenVip = tokenGrants.length > 0;
     }
   }
 

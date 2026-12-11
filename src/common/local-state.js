@@ -47,12 +47,14 @@ function initIfNeeded(releaseUnlockEnabled) {
 }
 
 function generateUuid() {
-  // 不用 crypto.getRandomValues（部分基础库缺失）；时间戳 + 随机串即可满足"本机唯一"
+  // 本机唯一标识：时间戳 + 随机串。uid 不用于加解密，签名由 ECDSA 私钥保证，
+  // 这里只需要「不同设备尽量不撞号」，Math.random 足够。
+  // ★不用 wx.getRandomValues：它是 success 回调异步 API（基础库 2.15+，部分环境需白名单），
+  //   而 initIfNeeded 在 storage.loadState 同步链路里，回调尚未执行时随机段会恒为全 0。
   var rnd = '';
   try {
     var arr = new Uint8Array(8);
-    if (wx.getRandomValues) wx.getRandomValues({ length: 8, success: function (r) { arr = new Uint8Array(r.randomValues); } });
-    else for (var i = 0; i < 8; i++) arr[i] = Math.floor(Math.random() * 256);
+    for (var i = 0; i < 8; i++) arr[i] = Math.floor(Math.random() * 256);
     rnd = Array.prototype.map.call(arr, function (b) { return ('0' + b.toString(16)).slice(-2); }).join('');
   } catch (e) {
     rnd = String(Date.now()) + String(Math.floor(Math.random() * 1e9));
@@ -135,9 +137,12 @@ function grantValidFor(scope) {
   if (!hit) return false;
   if (typeof hit.e === 'number') return hit.e > today;
   // 兜底：无 e 字段时跑一次完整验签（兼容早期写入格式）
+  // verifyGrant.valid 只表示「码里至少有一个 scope 未过期」，仍需在本 scope 上判到期。
   var r = unlockCrypto.verifyGrant(rec.token, { uid: getUid(), now: now });
   if (!r.valid) return false;
-  for (var j = 0; j < r.grants.length; j++) if (r.grants[j].scope === scope) return true;
+  for (var j = 0; j < r.grants.length; j++) {
+    if (r.grants[j].scope === scope && typeof r.grants[j].e === 'number' && r.grants[j].e > today) return true;
+  }
   return false;
 }
 
