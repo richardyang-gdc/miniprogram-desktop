@@ -12,7 +12,7 @@
 const pageModel = require('../model/page.js');
 
 const RECENT_KEY = 'recent_apps_v1';
-const HOME_PAGE_SIZE = 20; // 仿 iPhone 主屏：4 列 × 5 行
+const HOME_PAGE_SIZE = 24; // 仿 iPhone 主屏：4 列 × 6 行
 
 function chunk(list, size) {
   const pages = [];

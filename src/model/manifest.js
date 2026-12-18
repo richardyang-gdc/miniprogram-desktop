@@ -14,7 +14,7 @@ const systemFeatures = require('../registry/system-features.js');
 const pageModel = require('../model/page.js');
 
 const FEATURE_KEY = 'desktop-init';
-const MAX_DESKTOP_ITEMS = pageModel.HOME_PAGE_SIZE; // 每页 20
+const MAX_DESKTOP_ITEMS = pageModel.HOME_PAGE_SIZE; // 每页 24
 const MAX_DOCK_ITEMS = 4;
 // 阶段五：允许的 kind 与 kind 特有归一化全部由 registry/item-kinds.js 的 manifestRule 声明。
 // 本模块只做与 kind 无关的通用校验（id/name/归属/数量/demo），不再有 kind 白名单或分支。

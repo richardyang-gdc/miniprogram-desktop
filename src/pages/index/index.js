@@ -600,7 +600,7 @@ Page({
     return dest;
   },
 
-  // 把图标放到 fromIndex 之后第一个没满（<20）的桌面末尾，返回落点页；都满了返回 -1。
+  // 把图标放到 fromIndex 之后第一个没满（<HOME_PAGE_SIZE）的桌面末尾，返回落点页；都满了返回 -1。
   // 用于「当前桌面已满、但不能新建桌面」的场景（文件夹图标拖出、跨桌面拖入）。
   // 只往后找：用户要的是「自动放到后面的空闲桌面」，不回头塞前面的页。
   _placeOnFreePage(pages, item, fromIndex) {
@@ -2050,7 +2050,7 @@ Page({
           dest = this._placeOnFreePage(pages, moved, cur);
           if (dest < 0) {
             f.children.splice(idx, 0, moved);
-            wx.showToast({ title: '桌面已满20个图标', icon: 'none' });
+            wx.showToast({ title: '桌面已满' + HOME_PAGE_SIZE + '个图标', icon: 'none' });
             return;
           }
         } else {

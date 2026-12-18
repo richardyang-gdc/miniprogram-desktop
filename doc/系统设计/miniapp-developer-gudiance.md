@@ -95,7 +95,7 @@ storage.loadState()
 ### 1.4 数据模型速记
 
 - `state = { version:4, pages:[{id,name,key?,items:[]}], dock:[], recent:[], settings:{theme}, features:{} }`
-- 每页最多 **20** 图标（`HOME_PAGE_SIZE`），Dock 最多 **4**，Dock 与桌面图标互斥归属。
+- 每页最多 **24** 图标（`HOME_PAGE_SIZE`，4 列 × 6 行），Dock 最多 **4**，Dock 与桌面图标互斥归属。
 - 图标权威字段 `data/style` 与扁平字段 `link/appid/name/glyph/from/to/demo` **镜像双写**；改链接必须同时改 `data.link`（见 `desktop-init.js:159-172`），否则被权威字段反向覆盖。
 - `settings` 全局唯一、不可删；系统图标不可删、可移动、可进文件夹、不进「新增」面板；名称全局唯一。
 - 旧 key（`LEGACY_KEYS` 7 个）**只读不删且持续双写**，回退旧版不重复补图标——这是硬红线。

@@ -433,7 +433,7 @@ function onItemTouchEnd(page, e) {
       }
       if (free < 0) {
         page.setData(reset);
-        if (wx.showToast) wx.showToast({ title: '桌面已满20个图标', icon: 'none' });
+        if (wx.showToast) wx.showToast({ title: '桌面已满' + HOME_PAGE_SIZE + '个图标', icon: 'none' });
         return;
       }
       moved = target.splice(fromIndex, 1)[0];
@@ -635,7 +635,7 @@ function _moveFolderItemToDesktop(page, id, point, reset) {
         // 没有空闲桌面：图标放回文件夹原位，提示，不改布局
         f.children.splice(idx, 0, moved);
         page.setData(reset);
-        if (wx.showToast) wx.showToast({ title: '桌面已满20个图标', icon: 'none' });
+        if (wx.showToast) wx.showToast({ title: '桌面已满' + HOME_PAGE_SIZE + '个图标', icon: 'none' });
         return;
       }
     } else {

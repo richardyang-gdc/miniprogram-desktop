@@ -1211,10 +1211,10 @@ test('R1 出厂配置：非法配置逐项被拦截（零副作用前提）', fu
         c.icons.push({ id: 'd' + i, kind: 'miniapp', name: 'D' + i, dock: true, link: '#小程序://x/' + i });
       }
     }],
-    ['每页最多 20 个', function (c) {
+    ['每页最多 24 个', function (c) {
       c.desktops = [{ id: 1, name: '桌面1' }];
       c.icons = [];
-      for (let i = 0; i < 21; i++) {
+      for (let i = 0; i < 25; i++) {
         c.icons.push({ id: 'p' + i, kind: 'miniapp', name: 'P' + i, desktop: 1, link: '#小程序://x/' + i });
       }
     }],
@@ -3294,15 +3294,15 @@ console.log('\n[粘贴链接自动提取名称]');
     assert.strictEqual(itemsOf(r.state.pages[1])[0].name, 'Z');
   });
 
-  test('阶段1回归：桌面满 20 个图标时新建承接页，图标不丢失', function () {
+  test('阶段1回归：桌面满 24 个图标时新建承接页，图标不丢失', function () {
     const full = [];
-    for (let i = 0; i < 20; i++) full.push(item('P' + i, 'LP' + i));
+    for (let i = 0; i < 24; i++) full.push(item('P' + i, 'LP' + i));
     const cur = stateOf([pageModel.create(full, { key: 1, name: '桌面1' })]);
     const inc = stateOf([pageModel.create(full.concat([item('NEW', 'LNEW')]), { key: 1, name: '桌面1' })]);
     const r = li.mergeIncremental(cur, inc);
     assert.strictEqual(r.state.pages.length, 2, '满页后新建承接页');
     assert.strictEqual(itemsOf(r.state.pages[1])[0].name, 'NEW', '新图标进承接页');
-    assert.strictEqual(itemsOf(r.state.pages[0]).length, 20, '原页 20 个不动');
+    assert.strictEqual(itemsOf(r.state.pages[0]).length, 24, '原页 24 个不动');
   });
 }
 

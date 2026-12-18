@@ -166,12 +166,51 @@
 
 .home-page .page-grid {
   flex: 1;
-  padding-top: 20rpx;
+  padding-top: 28rpx;
 }
 
-/* 每页 4 × 5，压缩行距以适配更多机型 */
+/* 每页 4 × 6：行间距增大到 32rpx，配合顶部留白让图标组在可用区域中间偏上 */
 .home-page .app-item {
-  margin-bottom: 24rpx;
+  margin-bottom: 32rpx;
+}
+
+.home-page .app-name {
+  margin-top: 10rpx;
+  line-height: 28rpx;
+}
+
+/* 矮屏机型（如 375×667 / 414×736）：同步收紧图标与行距，保证 4 × 6 共 24 个图标全部露出 */
+@media (max-height: 760px) {
+  .home-page .page-grid {
+    padding-top: 24rpx;
+    padding-bottom: 0;
+  }
+  .home-page .app-item {
+    margin-bottom: 20rpx;
+  }
+  .home-page .app-icon {
+    width: 104rpx;
+    height: 104rpx;
+    border-radius: 27rpx;
+  }
+  .home-page .app-glyph {
+    font-size: 42rpx;
+  }
+  .home-page .folder-glyphs {
+    padding: 8rpx;
+  }
+  .home-page .folder-mini {
+    width: 34rpx;
+    height: 34rpx;
+    margin: 2rpx;
+    border-radius: 9rpx;
+    font-size: 17rpx;
+  }
+  .home-page .app-name {
+    margin-top: 6rpx;
+    font-size: 20rpx;
+    line-height: 24rpx;
+  }
 }
 
 /* 下拉搜索页：复用 .grid 的 92rpx 顶部留白，图标位置与主屏一致 */

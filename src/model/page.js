@@ -10,8 +10,8 @@
  * 本模块只做纯函数：创建 / 兼容读取 / 规整 / 默认名，不读全局状态、不碰 storage。
  */
 
-// 与 utils/apps.js 的 HOME_PAGE_SIZE 保持一致（每页 4 × 5）
-const HOME_PAGE_SIZE = 20;
+// 与 utils/apps.js 的 HOME_PAGE_SIZE 保持一致（每页 4 × 6）
+const HOME_PAGE_SIZE = 24;
 
 let seq = 0;
 function makeId() {

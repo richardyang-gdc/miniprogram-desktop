@@ -331,7 +331,7 @@ function mergeIncremental(current, incoming) {
     if (!basePage) return;
     let page = basePage;
 
-    // 2) 定容器：每页 20 上限按现有 UI 规则处理（当前页后新建一页并复用）
+    // 2) 定容器：每页 24 上限按现有 UI 规则处理（当前页后新建一页并复用）
     let list = pageModel.itemsOf(page);
     if (list.length >= pageModel.HOME_PAGE_SIZE) {
       if (!overflow[basePage.id]) {
