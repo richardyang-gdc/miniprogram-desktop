@@ -88,7 +88,9 @@ function onItemTouchStart(page, e) {
     targetPage: page.data.currentPage,
     switchX: touch.clientX,
     lastSwitchAt: 0,
-    edgeArmed: false
+    edgeArmed: false,
+    edgeSide: 0,
+    edgeSince: 0
   };
   page._dragTargetPage = page.data.currentPage;
   page._lastDragPoint = { x: touch.clientX, y: touch.clientY };
@@ -110,10 +112,11 @@ function onItemTouchMove(page, e) {
   const dx = touch.clientX - start.x;
   const dy = touch.clientY - start.y;
 
-  // 横滑判定优先：不受「是否长按 / 是否编辑态 / start.moved」限制，
-  // 让图标横滑与空白区走同样灵敏的手势识别。只置位、不翻页（翻页交给 swiper 原生）。
+  // 非编辑态横滑：交给 swiper 原生手势翻页（图标 touchmove 用 bind 冒泡）。
+  // 编辑态（图标抖动）里不判横滑：否则横向拖动图标会被当成翻页手势返回 none，
+  // 事件冒泡给桌面 swiper，整个桌面跟着手指走、图标完全拖不动。
   // 正在拖拽（dragging）时让位给拖动编排。
-  if (!start.swiped && !page.data.dragging) {
+  if (!start.swiped && !page.data.dragging && !page.data.editing && !page._itemDidLongPress) {
     const swipeAxis = detectSwipe(start, e);
     if (swipeAxis === 'horizontal') {
       // 翻页交给 swiper 原生手势：图标 touchmove 已改为 bind，事件冒泡到 swiper，
@@ -126,12 +129,12 @@ function onItemTouchMove(page, e) {
     }
   }
 
-  // 长按已进入编辑态时放宽判定：iPhone 里按住后轻微移动就应开始拖动。
+  // 长按 / 编辑态：iPhone 里按住后轻微移动就应开始拖动。
   if (!start.moved) {
     const distance = Math.sqrt(dx * dx + dy * dy);
 
-    // 上下滑只在本次未判过手势时处理（横滑已在上面优先返回）。
-    if (!page._itemDidLongPress && !start.swiped) {
+    // 上滑吞掉 / 下滑进搜索只属于非编辑态手势；编辑态里上下移动同样是拖图标。
+    if (!page._itemDidLongPress && !start.swiped && !page.data.editing) {
       const swipe = detectSwipe(start, e);
       // 向上滑动：不响应；按满 1 秒后仍可任意方向移动
       if (swipe === 'up') {
@@ -139,8 +142,8 @@ function onItemTouchMove(page, e) {
         start.swiped = true;
         return 'swallow';
       }
-      // 向下滑动进入搜索仅限非编辑态
-      if (swipe === 'down' && !page.data.editing) {
+      // 向下滑动进入搜索仅限非编辑态（此处已保证非编辑态）
+      if (swipe === 'down') {
         markGestureSwiped(page);
         start.swiped = true;
         start.swipeDown = true;
@@ -155,7 +158,8 @@ function onItemTouchMove(page, e) {
     if (!page._itemDidLongPress && !page.data.editing) return 'none';
 
     const minDistance = page._itemDidLongPress ? 3 : MOVE_TOLERANCE;
-    const minTime = page._itemDidLongPress ? 0 : 160;
+    // 编辑态直接按住即可拖（不等 160ms 判定窗口），手感更接近 iPhone
+    const minTime = (page._itemDidLongPress || page.data.editing) ? 0 : 160;
     if (distance < minDistance || Date.now() - start.time < minTime) return 'none';
 
     start.moved = true;

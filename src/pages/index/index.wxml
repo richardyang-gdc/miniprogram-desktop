@@ -22,6 +22,32 @@
   <view class="glow glow-a"></view>
   <view class="glow glow-b"></view>
 
+  <!-- 桌面图标内容（三个触摸分支共用，避免重复维护） -->
+  <template name="appItemBody">
+    <view wx:if="{{editing && !item.system}}" class="minus" catchtouchstart="noop" catchtouchend="removeItem" catchtap="noop" data-id="{{item.id}}">−</view>
+    <view
+      class="app-icon {{item.type === 'folder' ? 'folder-icon' : ''}}"
+      style="background:{{item.icon ? 'transparent' : (item.type === 'folder' ? 'rgba(255,255,255,0.62)' : 'linear-gradient(145deg, ' + item.from + ', ' + item.to + ')')}}"
+    >
+      <image wx:if="{{item.icon}}" class="app-icon-img" src="{{item.icon}}" mode="aspectFill" />
+      <text wx:elif="{{item.type === 'app'}}" class="app-glyph">{{item.glyph}}</text>
+      <view wx:else class="folder-glyphs">
+        <view
+          wx:for="{{item.children}}"
+          wx:for-item="child"
+          wx:for-index="childIndex"
+          wx:if="{{childIndex < 4}}"
+          class="folder-mini"
+          style="background:{{child.icon ? 'transparent' : 'linear-gradient(145deg, ' + child.from + ', ' + child.to + ')'}}"
+        >
+          <image wx:if="{{child.icon}}" class="folder-mini-img" src="{{child.icon}}" mode="aspectFill" />
+          <text wx:else>{{child.glyph}}</text>
+        </view>
+      </view>
+    </view>
+    <text class="app-name">{{item.name}}</text>
+  </template>
+
   <!-- 主屏：多桌面，仿 iPhone 左右翻页 -->
   <block wx:if="{{!searchOpen}}">
     <swiper
@@ -80,66 +106,37 @@
             bindtouchend="onLinkTouchEnd"
             bindtouchcancel="onLinkTouchEnd"
           >
-            <view wx:if="{{editing && !item.system}}" class="minus" catchtouchstart="noop" catchtouchend="removeItem" catchtap="noop" data-id="{{item.id}}">−</view>
-            <view
-              class="app-icon {{item.type === 'folder' ? 'folder-icon' : ''}}"
-              style="background:{{item.icon ? 'transparent' : (item.type === 'folder' ? 'rgba(255,255,255,0.62)' : 'linear-gradient(145deg, ' + item.from + ', ' + item.to + ')')}}"
-            >
-              <image wx:if="{{item.icon}}" class="app-icon-img" src="{{item.icon}}" mode="aspectFill" />
-              <text wx:elif="{{item.type === 'app'}}" class="app-glyph">{{item.glyph}}</text>
-              <view wx:else class="folder-glyphs">
-                <view
-                  wx:for="{{item.children}}"
-                  wx:for-item="child"
-                  wx:for-index="childIndex"
-                  wx:if="{{childIndex < 4}}"
-                  class="folder-mini"
-                  style="background:{{child.icon ? 'transparent' : 'linear-gradient(145deg, ' + child.from + ', ' + child.to + ')'}}"
-                >
-                  <image wx:if="{{child.icon}}" class="folder-mini-img" src="{{child.icon}}" mode="aspectFill" />
-                  <text wx:else>{{child.glyph}}</text>
-                </view>
-              </view>
-            </view>
-            <text class="app-name">{{item.name}}</text>
+            <template is="appItemBody" data="{{item: item, editing: editing, dragItem: dragItem, dragging: dragging, hitIndex: hitIndex}}" />
           </view>
-          <!-- 其它类型：原有完整手势分支，逐字保持不变 -->
+          <!-- 编辑态（图标抖动）与普通态共用同一套节点：节点不随 editing 切换而重建，
+               长按进入编辑的那次触摸仍在进行时也不会丢失后续 touchmove/touchend。
+               外壳 .app-cell 的 catchtouchmove 做动态开关：
+                 非编辑态绑定值为空 → 不拦截，touchmove 正常冒泡给 swiper 原生翻页；
+                 编辑态绑定 noop → 在图标节点就地截停冒泡（即使 swiper 已在 touchstart 接管本次
+                 触摸，也收不到后续 touchmove，整页不会跟手移动；松手后仍由 JS 拖拽编排，
+                 拖到左右边缘停留才切桌面）。
+               catchtouchmove 不能和 bindtouchmove 写在同一个节点上（会互相覆盖导致 touchmove
+               监听丢失），所以拆成外壳 + 内层图标两层。 -->
           <view
             wx:else
-            class="app-item {{editing ? 'jiggling' : ''}} {{dragItem && item.id === dragItem.id && dragging ? 'drag-source' : ''}} {{hitIndex === index && dragging ? 'drop-target' : ''}}"
-            hover-class="app-item-hover"
-            hover-stay-time="80"
-            data-index="{{index}}"
-            data-id="{{item.id}}"
-            bindtap="onItemTap"
-            catchlongpress="noop"
-            bindtouchstart="onItemTouchStart"
-            bindtouchmove="onItemTouchMove"
-            bindtouchend="onItemTouchEnd"
-            bindtouchcancel="onItemTouchEnd"
+            class="app-cell"
+            catchtouchmove="{{editing ? 'noop' : ''}}"
           >
-            <view wx:if="{{editing && !item.system}}" class="minus" catchtouchstart="noop" catchtouchend="removeItem" catchtap="noop" data-id="{{item.id}}">−</view>
             <view
-              class="app-icon {{item.type === 'folder' ? 'folder-icon' : ''}}"
-              style="background:{{item.icon ? 'transparent' : (item.type === 'folder' ? 'rgba(255,255,255,0.62)' : 'linear-gradient(145deg, ' + item.from + ', ' + item.to + ')')}}"
+              class="app-item {{editing ? 'jiggling' : ''}} {{dragItem && item.id === dragItem.id && dragging ? 'drag-source' : ''}} {{hitIndex === index && dragging ? 'drop-target' : ''}}"
+              hover-class="app-item-hover"
+              hover-stay-time="80"
+              data-index="{{index}}"
+              data-id="{{item.id}}"
+              bindtap="onItemTap"
+              catchlongpress="noop"
+              bindtouchstart="onItemTouchStart"
+              bindtouchmove="onItemTouchMove"
+              bindtouchend="onItemTouchEnd"
+              bindtouchcancel="onItemTouchEnd"
             >
-              <image wx:if="{{item.icon}}" class="app-icon-img" src="{{item.icon}}" mode="aspectFill" />
-              <text wx:elif="{{item.type === 'app'}}" class="app-glyph">{{item.glyph}}</text>
-              <view wx:else class="folder-glyphs">
-                <view
-                  wx:for="{{item.children}}"
-                  wx:for-item="child"
-                  wx:for-index="childIndex"
-                  wx:if="{{childIndex < 4}}"
-                  class="folder-mini"
-                  style="background:{{child.icon ? 'transparent' : 'linear-gradient(145deg, ' + child.from + ', ' + child.to + ')'}}"
-                >
-                  <image wx:if="{{child.icon}}" class="folder-mini-img" src="{{child.icon}}" mode="aspectFill" />
-                  <text wx:else>{{child.glyph}}</text>
-                </view>
-              </view>
+              <template is="appItemBody" data="{{item: item, editing: editing, dragItem: dragItem, dragging: dragging, hitIndex: hitIndex}}" />
             </view>
-            <text class="app-name">{{item.name}}</text>
           </view>
           </block>
         </view>

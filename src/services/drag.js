@@ -10,6 +10,9 @@ const HOME_PAGE_SIZE = require('../utils/apps.js').HOME_PAGE_SIZE;
 
 // 与 index.js 同值常量（契约固定签名，不能通过参数传入）
 const EDGE_BAND = 20;
+// 拖到边缘后需要停留的时间（毫秒）：首次切页与连续切页都按此节流。
+// 取值 > swiper 动画时长(200ms)，避免动画未完成又触发下一次切页造成抖动/卡死。
+const EDGE_HOLD_MS = 380;
 const FOLDER_PAGE_SIZE = 9;
 
 // 纯工具函数副本（与 index.js 顶部同名函数逐字一致）
@@ -55,16 +58,29 @@ function onItemTouchMove(page, e) {
   const dockReplaceIndex = overDock && start.source === 'grid' && dockIdx >= 0 &&
     dockTarget && dockTarget.id !== 'settings' ? dockIdx : -1;
 
-  // 切桌面（所见即所得）：只认屏幕左右边缘窄条。
+  // 切桌面（所见即所得）：只认屏幕左右边缘区域。
+  // iPhone 体验：拖到边缘并停留片刻才切页；离开边缘后重新计时（滞回），
+  // 避免手指在边缘附近抖动时连续触发切页，造成桌面来回抖动/卡死。
   const width = page._windowWidth || 375;
-  const inLeftBand = touch.clientX <= EDGE_BAND;
-  const inRightBand = touch.clientX >= width - EDGE_BAND;
-  if (!inLeftBand && !inRightBand) start.edgeArmed = true;
-  if (!overDock && start.edgeArmed && now - start.lastSwitchAt > 260) {
-    if (inLeftBand && target > 0) {
+  let edgeSide = 0;
+  if (touch.clientX <= EDGE_BAND) edgeSide = -1;
+  else if (touch.clientX >= width - EDGE_BAND) edgeSide = 1;
+  if (!edgeSide) {
+    if (start.edgeSide) {
+      start.edgeSide = 0;
+      start.edgeSince = 0;
+    }
+    start.edgeArmed = true;
+  } else if (start.edgeSide !== edgeSide) {
+    start.edgeSide = edgeSide;
+    start.edgeSince = now;
+  }
+  if (!overDock && start.edgeArmed && edgeSide && edgeSide === start.edgeSide &&
+      now - start.edgeSince >= EDGE_HOLD_MS && now - start.lastSwitchAt >= EDGE_HOLD_MS) {
+    if (edgeSide < 0 && target > 0) {
       target -= 1;
       start.lastSwitchAt = now;
-    } else if (inRightBand && target < pageCount) {
+    } else if (edgeSide > 0 && target < pageCount) {
       target += 1;
       start.lastSwitchAt = now;
     }
@@ -74,6 +90,7 @@ function onItemTouchMove(page, e) {
 
   const shownPage = Math.min(target, pageCount - 1);
   const pageChanged = !overDock && shownPage !== page.data.currentPage;
+  if (pageChanged) page._programmaticPageAt = now;
   const selfGridIndex = start.source === 'grid' ? start.index : -1;
   const dragItem = start.source === 'dock'
     ? (page.data.dockApps[start.dockIndex] || null)
@@ -142,7 +159,6 @@ function onItemTouchMove(page, e) {
     editing: true,
     folderEditing: true,
     dragIndex: selfGridIndex,
-    dragItem: dragItem,
     dragX: touch.clientX,
     dragY: touch.clientY,
     dropIndex: dropIndex,
@@ -150,9 +166,15 @@ function onItemTouchMove(page, e) {
     dockDrop: overDock,
     dockDropIndex: overDock && !dockPreview && start.source === 'dock' ? dockIdx : -1,
     dockReplaceIndex: dockReplaceIndex,
-    edgeHint: !overDock && target >= pageCount,
-    homeHeight: page._calcHomeHeight(true)
+    edgeHint: !overDock && target >= pageCount
   };
+  // 每帧只下发变化的坐标与状态：dragItem（可能含文件夹 children）只在开始拖/换图标时发，
+  // homeHeight 只在变化时发，避免 touchmove 每帧跨层传输大对象造成拖拽卡顿。
+  if (!page.data.dragging || !page.data.dragItem || page.data.dragItem.id !== (dragItem && dragItem.id)) {
+    patch.dragItem = dragItem;
+  }
+  const homeHeight = page._calcHomeHeight(true);
+  if (page.data.homeHeight !== homeHeight) patch.homeHeight = homeHeight;
   page._previewPage = previewPage;
   if (previewChanged) patch.previewPage = previewPage;
   if ((dockPreview || null) !== (page.data.previewDock || null)) patch.previewDock = dockPreview;
@@ -161,7 +183,8 @@ function onItemTouchMove(page, e) {
   page.setData(patch, function () {
     if (pageChanged) {
       page.measureRects();
-      page._flashDots();
+      // 编辑态页码点本就常显，切页无需再闪页码点（少一次 setData + 定时器）
+      if (!page.data.editing) page._flashDots();
     }
   });
 }
@@ -183,7 +206,9 @@ function onDockTouchStart(page, e) {
     targetPage: page.data.currentPage,
     switchX: touch.clientX,
     lastSwitchAt: 0,
-    edgeArmed: false
+    edgeArmed: false,
+    edgeSide: 0,
+    edgeSince: 0
   };
   page._dragTargetPage = page.data.currentPage;
   // Dock 让位基准：真实顺序快照

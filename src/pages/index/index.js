@@ -275,6 +275,7 @@ Page({
 
     this._baseTopPx = statusBarHeight + 12; // 顶部仅保留安全区
     this._windowWidth = windowWidth;
+    this._windowHeight = windowHeight;
     // 搜索框未弹出键盘时的默认位置：Dock 上方，避免掉到屏幕最底部
     this._defaultSearchBottom = Math.round(Math.max(150, windowHeight * 0.26));
 
@@ -417,10 +418,16 @@ Page({
   },
 
   _calcHomeHeight(editing) {
-    let windowHeight = 667;
-    try {
-      windowHeight = (wx.getSystemInfoSync().windowHeight || 667);
-    } catch (e) {}
+    // windowHeight 首次读取后缓存：拖拽 touchmove 每帧都会调用本函数，
+    // 每次同步调 wx.getSystemInfoSync() 会明显拖慢拖拽与 swiper 动画。
+    let windowHeight = this._windowHeight;
+    if (!windowHeight) {
+      windowHeight = 667;
+      try {
+        windowHeight = (wx.getSystemInfoSync().windowHeight || 667);
+      } catch (e) {}
+      this._windowHeight = windowHeight;
+    }
     // 底部留给 Dock、页码/搜索区（Dock 下移加高后预留相应增大）
     // 编辑态提示行已移除，两种状态底部布局一致，预留统一
     return Math.max(320, windowHeight - this._baseTopPx - 124);
@@ -903,6 +910,9 @@ Page({
     // 拖拽图标切页时视图完全由 drag.js 里 touchmove 的 currentPage 驱动（所见即所得），
     // 此时忽略原生 change 的动画中间值，避免把已切过去的页拉回原页。
     if (this.data.dragging) return;
+    // 拖拽切页由 drag.js 程序化改 currentPage（200ms 动画）。touchend 后动画可能尚未结束，
+    // 原生 change 的延迟/中间值若回写会把已切过去的页拉回或造成抖动，动画窗口内一律忽略。
+    if (Date.now() - (this._programmaticPageAt || 0) < 350) return;
     const current = Number(e && e.detail && e.detail.current) || 0;
     if (current === this.data.currentPage) return;
     const that = this;

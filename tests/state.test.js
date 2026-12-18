@@ -2003,20 +2003,31 @@ test('手势修复：非编辑态轻移不启动拖动，长按后才可拖', fu
   assert.strictEqual(r2, 'drag', '长按后应可拖动');
 });
 
-test('翻页单源：swiper 原生手势驱动，图标 touchmove 冒泡，change 同步 currentPage', function () {
+test('翻页单源：swiper 原生手势驱动，编辑态图标动态 catch、非编辑态图标 bind，change 同步 currentPage', function () {
   const fs = require('fs');
   const path = require('path');
   const js = fs.readFileSync(path.join(__dirname, '../src/pages/index/index.js'), 'utf8');
   const wxml = fs.readFileSync(path.join(__dirname, '../src/pages/index/index.wxml'), 'utf8');
   const swiper = wxml.slice(wxml.indexOf('class="home-swiper"'), wxml.indexOf('</swiper>'));
-  // 原生手势开启：只有拖拽时才禁用，保证跟手滑动、松手吸附
+  // 原生手势开启：仅拖拽中禁用，保证跟手滑动、松手吸附；编辑态图标本身截停冒泡，不靠禁 swiper。
   assert.ok(/disable-touch="\{\{dragging\}\}"/.test(swiper),
-    'swiper 原生手势必须开启（仅拖拽图标时禁用），否则视图不跟手、手指没松就跳页');
+    'swiper 原生手势应仅在拖拽中禁用，空白区与图标原生翻页保持可用');
   assert.ok(swiper.indexOf('current="{{currentPage}}"') > -1, 'swiper 视图绑定 currentPage');
-  // 图标 touchmove 必须冒泡给 swiper，catch 会让原生手势收不到 move
   const desk = wxml.slice(wxml.indexOf('class="grid page-grid"'), wxml.indexOf('class="grid search-grid"'));
   assert.ok(/bindtouchmove="onItemTouchMove"/.test(desk),
-    '图标 touchmove 必须冒泡给 swiper 原生手势，catch 会吞掉 move 导致图标上划不动');
+    '图标 touchmove 走 bind：非编辑态冒泡给 swiper 原生手势，编辑态仍要驱动拖拽');
+  // 关键：编辑态拦截冒泡不能靠 editing 分支替换节点（长按那次触摸进行中会丢 touchmove/touchend），
+  // 也不能与 bindtouchmove 写在同一节点（同节点 bind+catch 会互相覆盖导致监听丢失）。
+  // 做法：图标节点保持不变，外层 .app-cell 用动态 catchtouchmove 开关（空串=不拦截，noop=截停）。
+  assert.ok(/class="app-cell"[\s\S]{0,80}catchtouchmove="\{\{editing \? 'noop' : ''\}\}"/.test(desk),
+    '图标外壳需动态 catchtouchmove：编辑态截停冒泡，避免 swiper 抢触摸拖走整页');
+  assert.ok(/wx:if="\{\{item\.kind === 'article' && !editing\}\}"/.test(desk),
+    '文章图标纯 tap 分支保持不变');
+  assert.ok(!/wx:elif="\{\{editing && editCatch\}\}"/.test(desk),
+    '不得再用 editing && editCatch 分支替换节点');
+  assert.ok(!/editCatch/.test(wxml) && !/editCatch/.test(js) && !/swipeLock/.test(wxml) && !/swipeLock/.test(js),
+    'editCatch/swipeLock 过渡状态应已移除');
+  assert.ok(/bindtouchmove="onHomeTouchMove"/.test(desk), '空白区横滑仍走原生 swiper 翻页（编辑态也保留）');
   const dots = wxml.slice(wxml.indexOf('class="page-dots home-dots'));
   assert.ok(dots.indexOf('dotIndex === currentPage') > -1, '指示点与 swiper 共用 currentPage');
   // onSwiperChange 必须回写 currentPage（原生翻页后同步视图页码），但拖拽时忽略
@@ -2025,6 +2036,166 @@ test('翻页单源：swiper 原生手势驱动，图标 touchmove 冒泡，chang
     'onSwiperChange 必须把原生页码同步回 currentPage，保证指示点与桌面对应');
   assert.ok(/if \(this\.data\.dragging\) return;/.test(oc),
     '拖拽切页时忽略原生 change，避免动画中间值把已切过的页拉回');
+  assert.ok(/this\._programmaticPageAt/.test(oc),
+    '拖拽程序切页后需在动画窗口内忽略原生 change 回声，避免页面回弹抖动');
+});
+
+test('编辑态手势：横滑/上滑/下滑都进入图标拖拽，不再触发翻页或搜索', function () {
+  const p = makeGesturePage();
+  p.data.editing = true;
+  gesture.resetGestureGuard(p);
+  gesture.onItemTouchStart(p, {
+    currentTarget: { dataset: { index: 0, id: 'a' } },
+    touches: [{ clientX: 100, clientY: 200 }]
+  });
+  // 编辑态横滑 14px：旧实现按横滑翻页返回 none，swiper 把整页拖走
+  assert.strictEqual(gesture.onItemTouchMove(p, { touches: [{ clientX: 114, clientY: 200 }] }), 'drag',
+    '编辑态横向移动应立即进入拖拽，而不是翻页手势');
+  assert.strictEqual(p._touchStart.moved, true, '应标记为已拖动');
+  assert.strictEqual(p.data.currentPage, 0, '手势层不改 currentPage');
+
+  // 编辑态向上：不应被吞成上滑手势
+  const up = makeGesturePage();
+  up.data.editing = true;
+  gesture.resetGestureGuard(up);
+  gesture.onItemTouchStart(up, {
+    currentTarget: { dataset: { index: 0, id: 'a' } },
+    touches: [{ clientX: 100, clientY: 200 }]
+  });
+  assert.strictEqual(gesture.onItemTouchMove(up, { touches: [{ clientX: 100, clientY: 168 }] }), 'drag',
+    '编辑态上移应拖图标，不应返回 swallow');
+
+  // 编辑态向下：不应触发搜索
+  const down = makeGesturePage();
+  down.data.editing = true;
+  gesture.resetGestureGuard(down);
+  gesture.onItemTouchStart(down, {
+    currentTarget: { dataset: { index: 0, id: 'a' } },
+    touches: [{ clientX: 100, clientY: 200 }]
+  });
+  assert.strictEqual(gesture.onItemTouchMove(down, { touches: [{ clientX: 100, clientY: 232 }] }), 'drag',
+    '编辑态下移应拖图标，不应返回 search');
+});
+
+test('编辑态进入：长按只置 editing（动态 catchtouchmove 立即生效），不再切节点/禁 swiper', function () {
+  const oldPage = global.Page;
+  let cfg = null;
+  global.Page = function (c) { cfg = c; };
+  try {
+    const indexPath = require.resolve('../src/pages/index/index.js');
+    delete require.cache[indexPath];
+    require(indexPath);
+  } finally {
+    global.Page = oldPage;
+  }
+  assert.ok(cfg && typeof cfg.onItemLongPress === 'function');
+  const make = function (source) {
+    return {
+      data: { editing: false, searchOpen: false, dragging: false },
+      _touchStart: { source: source },
+      _calcHomeHeight: function () { return 520; },
+      measureRects: function () {},
+      setData: function (o, cb) { Object.assign(this.data, o); if (cb) cb(); }
+    };
+  };
+  // 桌面图标长按（触摸仍在进行）：只置 editing，图标节点不重建；外壳 catch 由 editing 动态开启
+  const grid = make('grid');
+  cfg.onItemLongPress.call(grid);
+  assert.strictEqual(grid.data.editing, true);
+  assert.strictEqual(grid.data.editCatch, undefined, '不再依赖 editCatch 延迟切分支');
+  assert.strictEqual(grid.data.swipeLock, undefined, '不再依赖 swipeLock 禁用 swiper 原生触摸');
+  assert.strictEqual(typeof cfg._settleEditCatch, 'undefined', '收尾方法应随过渡方案一并移除');
+
+  // Dock 长按同一条路径
+  const dock = make('dock');
+  cfg.onItemLongPress.call(dock);
+  assert.strictEqual(dock.data.editing, true);
+  assert.strictEqual(dock.data.editCatch, undefined);
+  assert.strictEqual(dock.data.swipeLock, undefined);
+});
+
+test('拖拽切页稳定性：边缘停留 380ms 才切页、离开边缘重新计时、不连续抖动切页', function () {
+  const drag = require('../src/services/drag.js');
+  const pageModel = require('../src/model/page.js');
+  const realNow = Date.now;
+  let t = 100000;
+  Date.now = function () { return t; };
+  try {
+    const page = {
+      data: {
+        pages: [
+          pageModel.create([{ id: 'a', type: 'app', name: 'A', link: 'LA' }], { name: '1' }),
+          pageModel.create([{ id: 'b', type: 'app', name: 'B', link: 'LB' }], { name: '2' })
+        ],
+        dockApps: [],
+        currentPage: 0,
+        previewPage: null,
+        previewDock: null,
+        dragIndex: -1,
+        dragging: false,
+        editing: true,
+        folderEditing: true,
+        dragItem: null,
+        dragX: 0,
+        dragY: 0,
+        dropIndex: -1,
+        hitIndex: -1,
+        dockDrop: false,
+        dockDropIndex: -1,
+        dockReplaceIndex: -1,
+        edgeHint: false,
+        homeHeight: 520,
+        searchOpen: false
+      },
+      _windowWidth: 375,
+      _dockRect: null,
+      _dockItemRects: [],
+      _rects: [],
+      _previewBase: [],
+      _previewSlot: -1,
+      _dockBase: null,
+      _dockSlot: -1,
+      _calcHomeHeight: function () { return 520; },
+      _pointInRect: function () { return false; },
+      _dockIndexAt: function () { return -1; },
+      _judgePoint: function (x, y) { return { x: x, y: y }; },
+      _findCoverIndex: function () { return -1; },
+      _findDropIndex: function () { return -1; },
+      _findDockDropIndex: function () { return -1; },
+      measureRects: function () {},
+      _flashDots: function () {},
+      setData: function (o, cb) { Object.assign(this.data, o); if (cb) cb(); }
+    };
+    page._previewBase = page.data.pages[0].items.slice();
+    page._touchStart = {
+      source: 'grid', index: 0, id: 'a', page: 0, x: 200, y: 210, time: t,
+      moved: true, swiped: false, targetPage: 0, switchX: 200,
+      lastSwitchAt: 0, edgeArmed: false, edgeSide: 0, edgeSince: 0
+    };
+    const move = function (x) { drag.onItemTouchMove(page, { touches: [{ clientX: x, clientY: 210 }] }); };
+
+    move(200); // 桌面中部：激活边缘检测
+    move(372); // 进入右边缘：开始计时，不立即切页
+    assert.strictEqual(page.data.currentPage, 0, '刚进入边缘不得立即切页');
+    t += 200; move(372);
+    assert.strictEqual(page.data.currentPage, 0, '停留不足 380ms 不切页');
+    t += 200; move(372); // 累计 400ms → 切到第 2 桌面
+    assert.strictEqual(page.data.currentPage, 1, '停留足够后切到下一桌面');
+    assert.strictEqual(page._touchStart.targetPage, 1);
+    // 继续按在边缘：未满间隔不得连续连切
+    t += 100; move(372);
+    assert.strictEqual(page._touchStart.targetPage, 1, '连续切页需满足间隔，防止高频抖动');
+    // 离开边缘再回来：重新计时
+    t += 100; move(200);
+    t += 50; move(372);
+    t += 200; move(372);
+    assert.strictEqual(page._touchStart.targetPage, 1, '离开边缘后需重新停留计时');
+    t += 200; move(372);
+    assert.strictEqual(page._touchStart.targetPage, 2, '再次停留足够才继续切页');
+    assert.strictEqual(page.data.edgeHint, true, '越过最后一页应提示新建桌面');
+  } finally {
+    Date.now = realNow;
+  }
 });
 
 test('图标横滑：JS 不翻页（交给原生），但置位手势标记拦住长按', function () {

@@ -307,6 +307,17 @@
   letter-spacing: 0.8rpx;
 }
 
+/* 图标格外壳：仅用于编辑态动态 catchtouchmove 截停冒泡（节点不替换、布局不变）
+   宽度与 .app-item 原 25% 槽位一致，内部图标撑满 */
+.app-cell {
+  width: 25%;
+  box-sizing: border-box;
+}
+
+.app-cell .app-item {
+  width: 100%;
+}
+
 .app-item {
   position: relative;
   width: 25%;
