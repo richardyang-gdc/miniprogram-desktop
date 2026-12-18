@@ -758,16 +758,7 @@ Page({
   // 桌面空白处滑动：swiper 原生翻页手势，JS 侧这里只负责把本次触摸标记为"已滑动"，
   // 使随后溯带的长按不再进入编辑态；不影响 swiper 自身的翻页（bindtouchmove 不拦截）。
   onHomeTouchMove(e) {
-    const s = this._homeSwipe;
-    if (!s || s.swiped) return;
-    const t = e.touches && e.touches[0];
-    if (!t) return;
-    const dx = t.clientX - s.x;
-    const dy = t.clientY - s.y;
-    if (Math.abs(dx) >= gesture.MOVE_TOLERANCE || Math.abs(dy) >= gesture.MOVE_TOLERANCE) {
-      s.swiped = true;
-      gesture.markGestureSwiped(this);
-    }
+    return gesture.onHomeTouchMove(this, e);
   },
 
   onSearchTouchStart(e) {
@@ -812,6 +803,9 @@ Page({
     // 图标上的 touchstart 会冒泡到 grid（item 已改为 bindtouchstart）：
     // 用一个最小标记占位，阻止 onHomeTouchStart 把空白长按接过去、取消这里的定时器。
     this._touchStart = { source: 'link', id: e && e.currentTarget ? e.currentTarget.dataset.id : null };
+    // 文章图标没有 touchmove 监听，补一份起点让冒泡的 onHomeTouchMove 也能翻页。
+    const t = e.touches && e.touches[0];
+    if (t) this._homeSwipe = { x: t.clientX, y: t.clientY, time: Date.now() };
     const that = this;
     this._startLongPress(function () { that.onItemLongPress(); });
   },
@@ -904,16 +898,15 @@ Page({
   },
 
   onSwiperChange(e) {
-    // 拖拽切桌面时视图完全由 touchmove 里的 currentPage 驱动（所见即所得）。
-    // 若此时让 swiper 的 change 回写，动画过渡值会把 currentPage 拉回原始页，
-    // 造成「图标已经拖到邻页、界面却始终显示原桌面」。松手后 dragging=false，正常同步。
+    // 翻页由 swiper 原生手势单一驱动：跟手滑动、松手后吸附到目标页。
+    // 这里把原生视图的最终页码同步回 currentPage，指示点与桌面共用同一数据源。
+    // 拖拽图标切页时视图完全由 drag.js 里 touchmove 的 currentPage 驱动（所见即所得），
+    // 此时忽略原生 change 的动画中间值，避免把已切过去的页拉回原页。
     if (this.data.dragging) return;
-    // 图标横滑翻页是 touchmove 里程序化 setData 驱动的。swiper 同时收到手势，
-    // 它的 change 会带着动画中间值回写，造成「已经翻过去又被弹回来」的晃眼感。
-    // 与文件夹一样，图标手势刚发生后的短时间内忽略原生 change。
-    if (Date.now() - (this._itemSwipedAt || 0) < 600) return;
+    const current = Number(e && e.detail && e.detail.current) || 0;
+    if (current === this.data.currentPage) return;
     const that = this;
-    this.setData({ currentPage: Number(e.detail.current) || 0 }, function () {
+    this.setData({ currentPage: current }, function () {
       that.measureRects();
       that._flashDots();
     });

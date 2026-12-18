@@ -659,7 +659,7 @@ test('修复：文章图标走纯 tap 分支，无 touchmove 兜底，直接跳�
   assert.strictEqual(/onLinkTouchStart\(e\) \{/.test(js), true);
   assert.strictEqual(/onFolderLinkTouchStart\(e\) \{/.test(js), true);
   // 其它类型的完整手势分支仍保留，普通图标行为不变
-  assert.strictEqual(/catchtouchmove="onItemTouchMove"/.test(wxml), true);
+  assert.strictEqual(/bindtouchmove="onItemTouchMove"/.test(wxml), true);
   assert.strictEqual(/catchtouchmove="onFolderItemTouchMove"/.test(wxml), true);
 });
 
@@ -1992,14 +1992,73 @@ test('手势修复：非编辑态轻移不启动拖动，长按后才可拖', fu
     touches: [{ clientX: 100, clientY: 200 }]
   });
   p._touchStart.time = Date.now() - 500; // 超过原 160ms 时间门槛
-  const r = gesture.onItemTouchMove(p, { touches: [{ clientX: 120, clientY: 202 }] });
+  // 横滑阈值降到 12px：轻移改为 5px，仍低于翻页阈值，不得启动拖动
+  const r = gesture.onItemTouchMove(p, { touches: [{ clientX: 105, clientY: 202 }] });
   assert.strictEqual(r, 'none', '未长按的轻移不得启动拖动');
   assert.strictEqual(p._touchStart.moved, false, '轻移不得把本次触摸标记成拖动');
   assert.strictEqual(p.data.editing, false, '轻移不得进入编辑态');
   // 长按标记置位后，同一距离即可拖动
   p._itemDidLongPress = true;
-  const r2 = gesture.onItemTouchMove(p, { touches: [{ clientX: 120, clientY: 202 }] });
+  const r2 = gesture.onItemTouchMove(p, { touches: [{ clientX: 105, clientY: 202 }] });
   assert.strictEqual(r2, 'drag', '长按后应可拖动');
+});
+
+test('翻页单源：swiper 原生手势驱动，图标 touchmove 冒泡，change 同步 currentPage', function () {
+  const fs = require('fs');
+  const path = require('path');
+  const js = fs.readFileSync(path.join(__dirname, '../src/pages/index/index.js'), 'utf8');
+  const wxml = fs.readFileSync(path.join(__dirname, '../src/pages/index/index.wxml'), 'utf8');
+  const swiper = wxml.slice(wxml.indexOf('class="home-swiper"'), wxml.indexOf('</swiper>'));
+  // 原生手势开启：只有拖拽时才禁用，保证跟手滑动、松手吸附
+  assert.ok(/disable-touch="\{\{dragging\}\}"/.test(swiper),
+    'swiper 原生手势必须开启（仅拖拽图标时禁用），否则视图不跟手、手指没松就跳页');
+  assert.ok(swiper.indexOf('current="{{currentPage}}"') > -1, 'swiper 视图绑定 currentPage');
+  // 图标 touchmove 必须冒泡给 swiper，catch 会让原生手势收不到 move
+  const desk = wxml.slice(wxml.indexOf('class="grid page-grid"'), wxml.indexOf('class="grid search-grid"'));
+  assert.ok(/bindtouchmove="onItemTouchMove"/.test(desk),
+    '图标 touchmove 必须冒泡给 swiper 原生手势，catch 会吞掉 move 导致图标上划不动');
+  const dots = wxml.slice(wxml.indexOf('class="page-dots home-dots'));
+  assert.ok(dots.indexOf('dotIndex === currentPage') > -1, '指示点与 swiper 共用 currentPage');
+  // onSwiperChange 必须回写 currentPage（原生翻页后同步视图页码），但拖拽时忽略
+  const oc = js.slice(js.indexOf('onSwiperChange(e) {'), js.indexOf('onPageNameBlur'));
+  assert.ok(/setData\(\{\s*currentPage/.test(oc),
+    'onSwiperChange 必须把原生页码同步回 currentPage，保证指示点与桌面对应');
+  assert.ok(/if \(this\.data\.dragging\) return;/.test(oc),
+    '拖拽切页时忽略原生 change，避免动画中间值把已切过的页拉回');
+});
+
+test('图标横滑：JS 不翻页（交给原生），但置位手势标记拦住长按', function () {
+  const p = makeGesturePage();
+  p.data.pages = [
+    pageModel.create([{ id: 'a', type: 'app', name: 'A' }], { name: '1' }),
+    pageModel.create([{ id: 'b', type: 'app', name: 'B' }], { name: '2' })
+  ];
+  gesture.resetGestureGuard(p);
+  gesture.onItemTouchStart(p, {
+    currentTarget: { dataset: { index: 0, id: 'a' } },
+    touches: [{ clientX: 100, clientY: 200 }]
+  });
+  assert.strictEqual(gesture.onItemTouchMove(p, { touches: [{ clientX: 88, clientY: 208 }] }), 'none',
+    '横滑返回 none，让 touchmove 冒泡给 swiper 原生手势');
+  assert.strictEqual(p.data.currentPage, 0, 'JS 不在 touchmove 里翻页，避免手指没松就跳页');
+  assert.strictEqual(gesture.isGestureSwiped(p), true, '横滑置位守卫，拦住随后溯带的长按/点击');
+});
+
+test('空白区横滑：JS 不翻页（交给原生），只标记已滑动', function () {
+  const p = makeGesturePage();
+  p.data.pages = [
+    pageModel.create([], { name: '1' }),
+    pageModel.create([], { name: '2' }),
+    pageModel.create([], { name: '3' })
+  ];
+  gesture.resetGestureGuard(p);
+  p._homeSwipe = { x: 200, y: 400, time: Date.now() };
+  assert.strictEqual(gesture.onHomeTouchMove(p, { touches: [{ clientX: 188, clientY: 400 }] }), 'swiped',
+    '空白区只标记已滑动，翻页由 swiper 原生完成');
+  assert.strictEqual(p.data.currentPage, 0, 'JS 不改 currentPage');
+  assert.strictEqual(gesture.onHomeTouchMove(p, { touches: [{ clientX: 150, clientY: 400 }] }), 'none',
+    '同一次触摸不重复标记');
+  assert.strictEqual(p.data.currentPage, 0);
 });
 
 test('点击修复：同一触摸只处理一次，新触摸重置；旧时间窗不再吞点击', function () {

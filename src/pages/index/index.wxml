@@ -114,7 +114,7 @@
             bindtap="onItemTap"
             catchlongpress="noop"
             bindtouchstart="onItemTouchStart"
-            catchtouchmove="onItemTouchMove"
+            bindtouchmove="onItemTouchMove"
             bindtouchend="onItemTouchEnd"
             bindtouchcancel="onItemTouchEnd"
           >

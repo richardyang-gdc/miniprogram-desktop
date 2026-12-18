@@ -6,6 +6,10 @@
 const pageModel = require('../model/page.js');
 
 const MOVE_TOLERANCE = 8;
+// 横滑判定阈值：仅用于识别「本次是手势滑动」，翻页由 swiper 原生手势驱动。
+const HORIZONTAL_SWIPE_THRESHOLD = 12;
+// 横滑方向比：放宽到 0.7，带垂直漂移的横滑也能识别为手势（仅用于置位，翻页由 swiper 原生完成）。
+const HORIZONTAL_DIRECTION_RATIO = 0.7;
 
 // ---------- 长按守卫（手势滑动后的长按不进编辑态） ----------
 // 每次触摸开始时清除；一旦判定为手势滑动（翻页/上下滑/拖动）即置位并取消长按定时器。
@@ -32,16 +36,35 @@ function isGestureSwiped(page) {
 }
 
 // 纯函数：从 touchstart 起点 + 当前 touch 判定滑动方向。
-// horizontal(|dx|>=24 且 |dx|>|dy|*1.2) / up(dy<=-24) / down(dy>=24) / none
+// horizontal(|dx|>=12 且 |dx|>|dy|*0.7) / up(dy<=-24) / down(dy>=24) / none
 // 判定顺序与重构前一致：horizontal → up → down。
 function detectSwipe(start, e) {
   const touch = e && e.touches && e.touches[0];
   if (!touch || !start) return 'none';
   const dx = touch.clientX - start.x;
   const dy = touch.clientY - start.y;
-  if (Math.abs(dx) >= 24 && Math.abs(dx) > Math.abs(dy) * 1.2) return 'horizontal';
+  if (Math.abs(dx) >= HORIZONTAL_SWIPE_THRESHOLD && Math.abs(dx) > Math.abs(dy) * HORIZONTAL_DIRECTION_RATIO) return 'horizontal';
   if (dy <= -24 && Math.abs(dy) > Math.abs(dx) * 1.2) return 'up';
   if (dy >= 24 && dy > Math.abs(dx) * 1.2) return 'down';
+  return 'none';
+}
+
+
+// 桌面空白处横滑：翻页交给 swiper 原生手势（跟手滑动、松手吸附），
+// JS 只把本次触摸标记为「已滑动」，避免随后溯带的长按进入编辑态。
+// 绝不在此改 currentPage —— 否则视图（原生驱动）与指示点（data 驱动）会双源错位。
+function onHomeTouchMove(page, e) {
+  const s = page && page._homeSwipe;
+  if (!s || s.swiped) return 'none';
+  const touch = e && e.touches && e.touches[0];
+  if (!touch) return 'none';
+  const dx = touch.clientX - s.x;
+  const dy = touch.clientY - s.y;
+  if (Math.abs(dx) >= MOVE_TOLERANCE || Math.abs(dy) >= MOVE_TOLERANCE) {
+    s.swiped = true;
+    markGestureSwiped(page);
+    return 'swiped';
+  }
   return 'none';
 }
 
@@ -87,29 +110,29 @@ function onItemTouchMove(page, e) {
   const dx = touch.clientX - start.x;
   const dy = touch.clientY - start.y;
 
+  // 横滑判定优先：不受「是否长按 / 是否编辑态 / start.moved」限制，
+  // 让图标横滑与空白区走同样灵敏的手势识别。只置位、不翻页（翻页交给 swiper 原生）。
+  // 正在拖拽（dragging）时让位给拖动编排。
+  if (!start.swiped && !page.data.dragging) {
+    const swipeAxis = detectSwipe(start, e);
+    if (swipeAxis === 'horizontal') {
+      // 翻页交给 swiper 原生手势：图标 touchmove 已改为 bind，事件冒泡到 swiper，
+      // 由原生跟手滑动、松手吸附切页，与空白区走同一条路径。
+      // JS 只标记本次手势（拦住随后溯带的长按/点击），绝不在此改 currentPage，
+      // 否则会「手指没松就跳页」，且视图与指示点双源错位。
+      markGestureSwiped(page);
+      start.swiped = true;
+      return 'none';
+    }
+  }
+
   // 长按已进入编辑态时放宽判定：iPhone 里按住后轻微移动就应开始拖动。
   if (!start.moved) {
     const distance = Math.sqrt(dx * dx + dy * dy);
 
-    // 用「本次是否长按」区分滑动与拖动，判定放在时间/距离门槛之前。
+    // 上下滑只在本次未判过手势时处理（横滑已在上面优先返回）。
     if (!page._itemDidLongPress && !start.swiped) {
       const swipe = detectSwipe(start, e);
-      if (swipe === 'horizontal') {
-        markGestureSwiped(page);
-        start.swiped = true;
-        const count = page.data.pages.length;
-        const p = page.data.currentPage + (dx < 0 ? 1 : -1);
-        if (p >= 0 && p < count) {
-          page._itemSwipedAt = Date.now();
-          page._dragTargetPage = p;
-          start.targetPage = p;
-          page.setData({ currentPage: p }, function () {
-            page.measureRects();
-            page._flashDots();
-          });
-        }
-        return 'flip';
-      }
       // 向上滑动：不响应；按满 1 秒后仍可任意方向移动
       if (swipe === 'up') {
         markGestureSwiped(page);
@@ -210,7 +233,9 @@ function onFolderItemTouchMove(page, e) {
 
 module.exports = {
   MOVE_TOLERANCE: MOVE_TOLERANCE,
+  HORIZONTAL_SWIPE_THRESHOLD: HORIZONTAL_SWIPE_THRESHOLD,
   detectSwipe: detectSwipe,
+  onHomeTouchMove: onHomeTouchMove,
   resetGestureGuard: resetGestureGuard,
   markGestureSwiped: markGestureSwiped,
   isGestureSwiped: isGestureSwiped,
