@@ -607,6 +607,28 @@ Page({
     return dest;
   },
 
+  // 新建图标落位：当前桌面未满直接追加到当前桌面；当前桌面已满则从桌面1往后找
+  // 第一个有空位的桌面放进去；所有桌面都满才在末尾新建一页。返回落点页索引。
+  _placeNewItem(pages, item, currentIndex) {
+    if (!pages.length) pages.push(this._newPage([]));
+    let current = typeof currentIndex === 'number' ? currentIndex : 0;
+    if (current < 0 || current >= pages.length) current = pages.length - 1;
+    const currentItems = pageModel.itemsOf(pages[current]);
+    if (currentItems.length < HOME_PAGE_SIZE) {
+      currentItems.push(item);
+      return current;
+    }
+    for (let i = 0; i < pages.length; i++) {
+      const items = pageModel.itemsOf(pages[i]);
+      if (items.length < HOME_PAGE_SIZE) {
+        items.push(item);
+        return i;
+      }
+    }
+    pages.push(this._newPage([item], pages.length));
+    return pages.length - 1;
+  },
+
   // 把图标放到 fromIndex 之后第一个没满（<HOME_PAGE_SIZE）的桌面末尾，返回落点页；都满了返回 -1。
   // 用于「当前桌面已满、但不能新建桌面」的场景（文件夹图标拖出、跨桌面拖入）。
   // 只往后找：用户要的是「自动放到后面的空闲桌面」，不回头塞前面的页。
@@ -1439,17 +1461,8 @@ Page({
         Object.assign(overrides, extra, { demo: false });
       }
       const item = appItem.create(kind, overrides);
-      // 追加到当前桌面；当前页满则在其后新建一页并跳过去
-      let target = this.data.currentPage;
-      if (target < 0 || target >= pages.length) target = pages.length - 1;
-      if (!pages.length) pages.push(this._newPage([]));
-      const targetItems = pageModel.itemsOf(pages[target]);
-      if (targetItems.length >= HOME_PAGE_SIZE) {
-        pages.splice(target + 1, 0, this._newPage([item], target + 1));
-        target += 1;
-      } else {
-        targetItems.push(item);
-      }
+      // 当前桌面未满加当前页；已满则从桌面1起找第一个有空位的桌面；全满才在末尾新建桌面
+      const target = this._placeNewItem(pages, item, this.data.currentPage);
       this.setData({ setting: null, settingStepsOpen: false, settingHelpKey: "", settingNameError: false });
       this.applyLayout(pages, { current: target });
       return;

@@ -5019,4 +5019,60 @@ test('P3 审核态双形态直通：联机云端关闸 / 单机新装试用期�
   assert.strictEqual(/reviewMode\s*[:=]/.test(rtJs), false, 'runtime.js 无 reviewMode 字段定义（注释里的说明不算）');
 });
 
+test('新建图标落位：当前桌面满则从桌面1起找第一个空位，全部满才在末尾新建桌面', function () {
+  const pageModel = require('../src/model/page.js');
+  const oldPage = global.Page;
+  let cfg = null;
+  global.Page = function (c) { cfg = c; };
+  try {
+    const indexPath = require.resolve('../src/pages/index/index.js');
+    delete require.cache[indexPath];
+    require(indexPath);
+  } finally {
+    global.Page = oldPage;
+  }
+  assert.ok(cfg && typeof cfg._placeNewItem === 'function', '页面应提供新建图标落位方法');
+
+  function fullItems(prefix) {
+    const arr = [];
+    for (let i = 0; i < 24; i++) arr.push({ id: prefix + i, type: 'app', name: prefix + i, link: 'L' + i });
+    return arr;
+  }
+  function mk(name, items) { return pageModel.create(items || [], { name: name }); }
+  const ctx = {
+    data: { pages: [] },
+    _newPage: function (items, position) {
+      return pageModel.create(items || [], { name: '桌面' + ((position || 0) + 1) });
+    }
+  };
+
+  // 当前页满，桌面1满、桌面2差 1 格 → 落到桌面2，不新建桌面
+  const pages = [mk('桌面1', fullItems('a')), mk('桌面2', fullItems('b').slice(0, 23)), mk('桌面3', [])];
+  const at = cfg._placeNewItem.call(ctx, pages, { id: 'new1', type: 'app', name: '新1', link: 'L' }, 0);
+  assert.strictEqual(at, 1, '应落到第一个有空位的桌面2');
+  assert.strictEqual(pageModel.itemsOf(pages[1]).length, 24);
+  assert.strictEqual(pageModel.itemsOf(pages[1])[23].id, 'new1');
+  assert.strictEqual(pageModel.itemsOf(pages[2]).length, 0, '后面的空桌面不被动');
+  assert.strictEqual(pages.length, 3, '不应新建桌面');
+
+  // 当前页未满 → 直接留在当前页
+  const pages2 = [mk('桌面1', fullItems('c')), mk('桌面2', [{ id: 'x', type: 'app', name: 'X', link: 'LX' }])];
+  const at2 = cfg._placeNewItem.call(ctx, pages2, { id: 'new2', type: 'app', name: '新2', link: 'L' }, 1);
+  assert.strictEqual(at2, 1);
+  assert.strictEqual(pageModel.itemsOf(pages2[1]).length, 2);
+
+  // 从桌面1开始找：桌面1空、当前页满 → 回到桌面1
+  const pages3 = [mk('桌面1', []), mk('桌面2', fullItems('d'))];
+  const at3 = cfg._placeNewItem.call(ctx, pages3, { id: 'new3', type: 'app', name: '新3', link: 'L' }, 1);
+  assert.strictEqual(at3, 0, '应从桌面1起找第一个空位');
+  assert.strictEqual(pageModel.itemsOf(pages3[0])[0].id, 'new3');
+
+  // 全部满 → 末尾新建一页
+  const pages4 = [mk('桌面1', fullItems('e')), mk('桌面2', fullItems('f'))];
+  const at4 = cfg._placeNewItem.call(ctx, pages4, { id: 'new4', type: 'app', name: '新4', link: 'L' }, 1);
+  assert.strictEqual(at4, 2, '全满才在末尾新建桌面');
+  assert.strictEqual(pages4.length, 3);
+  assert.strictEqual(pageModel.itemsOf(pages4[2])[0].id, 'new4');
+});
+
 console.log('\n汇总: PASS=' + passed + '  SKIP=' + skipped + '  FAIL=' + failed);
