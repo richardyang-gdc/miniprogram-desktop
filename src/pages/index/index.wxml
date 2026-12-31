@@ -426,8 +426,10 @@
       <text class="setting-title">{{settingMode === 'new' ? '新增图标' : '图标设置'}}</text>
       <text wx:if="{{settingMode !== 'new'}}" class="setting-subtitle">{{setting.name}}</text>
 
-      <!-- 新增时的类型选择：由 item-kinds.creatable 元数据驱动，新增类型不改 WXML -->
+      <!-- 新增面板：默认通用「链接」态，首行粘贴链接自动识别；类型选择仍保留可手动选 -->
       <block wx:if="{{settingMode === 'new'}}">
+        <view class="setting-save setting-paste-link" hover-class="setting-save-hover" catchtap="pasteNewLink">粘贴链接</view>
+        <view class="setting-link-tip">从微信复制链接，自动识别图标类型</view>
         <view class="setting-label">图标类型</view>
         <view class="setting-kind-row">
           <view
@@ -441,10 +443,14 @@
             <text>{{item.label}}</text>
           </view>
         </view>
+        <view wx:if="{{!newKind}}" class="setting-link-tip setting-link-tip-empty">粘贴链接自动填入，也可先手动选类型</view>
       </block>
 
+      <!-- 识别成功（或手动选中类型）后才展开表单；编辑态始终展开 -->
+      <block wx:if="{{settingMode !== 'new' || newKind}}">
+
       <!-- 小程序链接（短链，跳转无需白名单）；文章用自己的扩展字段 -->
-      <block wx:if="{{setting.kind === 'miniapp' || !setting.kind}}">
+      <block wx:if="{{setting.kind === 'miniapp' || (settingMode !== 'new' && !setting.kind)}}">
         <view class="setting-label">小程序链接</view>
         <view class="setting-appid-row">
           <input
@@ -542,6 +548,7 @@
       </view>
 
       <view class="setting-save" hover-class="setting-save-hover" catchtap="saveSetting">完成</view>
+      </block>
     </view>
   </view>
 

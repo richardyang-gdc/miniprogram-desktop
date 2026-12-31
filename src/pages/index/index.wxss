@@ -913,6 +913,16 @@
   margin: 20rpx 0 12rpx;
 }
 
+/* 新增图标：首行「粘贴链接」与「完成」同款胶囊按钮，额外下移与标题拉开距离 */
+.setting-paste-link { margin-top: 40rpx; }
+.setting-link-tip {
+  font-size: 22rpx;
+  color: rgba(238, 238, 243, 0.55);
+  text-align: center;
+  margin-top: 12rpx;
+}
+.setting-link-tip-empty { margin-bottom: 12rpx; }
+
 /* 新增图标的类型选择：胶囊按钮，选中高亮沿用现有语义色 */
 .setting-kind-row {
   display: flex;
@@ -1357,6 +1367,7 @@
 .screen.theme-light .home-search-text,
 .screen.theme-light .setting-label,
 .screen.theme-light .guide-step-desc { color: #5A5A62; }
+.screen.theme-light .setting-link-tip { color: #77777F; }
 .screen.theme-light .setting-kind-chip { background: rgba(255, 255, 255, 0.55); color: #333338; }
 .screen.theme-light .setting-kind-chip.selected {
   background: rgba(255, 255, 255, 0.85);

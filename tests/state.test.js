@@ -2022,7 +2022,7 @@ test('翻页单源：swiper 原生手势驱动，编辑态图标动态 catch、�
   assert.ok(/class="app-cell"[\s\S]{0,80}catchtouchmove="\{\{editing \? 'noop' : ''\}\}"/.test(desk),
     '图标外壳需动态 catchtouchmove：编辑态截停冒泡，避免 swiper 抢触摸拖走整页');
   assert.ok(/wx:if="\{\{item\.kind === 'article' && !editing\}\}"/.test(desk),
-    '文章图标纯 tap 分支保持不变');
+    '文章纯 tap 分支，保住微信点击态与长按进编辑');
   assert.ok(!/wx:elif="\{\{editing && editCatch\}\}"/.test(desk),
     '不得再用 editing && editCatch 分支替换节点');
   assert.ok(!/editCatch/.test(wxml) && !/editCatch/.test(js) && !/swipeLock/.test(wxml) && !/swipeLock/.test(js),
@@ -5074,5 +5074,192 @@ test('新建图标落位：当前桌面满则从桌面1起找第一个空位，�
   assert.strictEqual(pages4.length, 3);
   assert.strictEqual(pageModel.itemsOf(pages4[2])[0].id, 'new4');
 });
+
+// ---------- 新增图标：粘贴自动识别类型与名称 ----------
+console.log('\n[新增图标粘贴自动识别]');
+{
+  const linkDetect = require('../src/utils/link-detect.js');
+
+  test('识别小程序短链与公众号文章链接，并填入提取名或默认名', function () {
+    assert.deepStrictEqual(linkDetect.detect('#小程序://腾讯文档/d9H9xhdlPgkYuVD'),
+      { ok: true, kind: 'miniapp', field: 'link', name: '腾讯文档' });
+    assert.deepStrictEqual(linkDetect.detect('https://mp.weixin.qq.com/s/_kKrIOTVTgrV6TT8Mf8MiQ'),
+      { ok: true, kind: 'article', field: 'url', name: '新建文章' });
+    assert.strictEqual(linkDetect.detect('https://mp.weixin.qq.com/s?__biz=abc&mid=1&sn=x').kind, 'article');
+    assert.strictEqual(linkDetect.detect('#小程序://%E8%85%BE%E8%AE%AF%E6%96%87%E6%A1%A3/abc').name, '腾讯文档');
+    assert.strictEqual(linkDetect.detect('https://mp.weixin.qq.com/s/abc?title=%E9%92%A2%E7%90%B4').name, '钢琴');
+  });
+
+  test('不支持的链接能识别出类型并用于提示文案', function () {
+    assert.strictEqual(linkDetect.detect('https://music.163.com/song?id=1').hint, '音乐链接');
+    assert.strictEqual(linkDetect.detect('https://y.qq.com/n/ryqq/songDetail/1').hint, '音乐链接');
+    assert.strictEqual(linkDetect.detect('wx32431e4d2e38cc7b').hint, '小程序 AppID');
+    assert.strictEqual(linkDetect.detect('https://www.baidu.com').hint, '网页链接');
+    assert.strictEqual(linkDetect.detect('https://weixin.qq.com/sph/AsK4mQhik7').hint, '视频号链接');
+    assert.strictEqual(linkDetect.detect('随便一段文字').hint, '');
+    assert.ok(/音乐链接/.test(linkDetect.unsupportedMessage(linkDetect.detect('https://music.163.com/song?id=1'))));
+    assert.ok(/暂不支持视频号链接/.test(linkDetect.unsupportedMessage(linkDetect.detect('https://weixin.qq.com/sph/AsK4mQhik7'))));
+    assert.ok(/仅支持小程序和公众号文章链接/.test(linkDetect.unsupportedMessage(linkDetect.detect('随便一段文字'))));
+  });
+
+  test('新增粘贴：自动切类型、填链接与名称；不支持则弹窗且不改动表单；编辑态不变', function () {
+    const oldPage = global.Page;
+    let cfg = null;
+    global.Page = function (c) { cfg = c; };
+    try {
+      const indexPath = require.resolve('../src/pages/index/index.js');
+      delete require.cache[indexPath];
+      require(indexPath);
+    } finally {
+      global.Page = oldPage;
+    }
+    assert.ok(cfg && typeof cfg.pasteNewLink === 'function');
+    const oldWx = global.wx;
+    let clip = '';
+    let modal = null;
+    global.wx = Object.assign(createWxMock(), {
+      getClipboardData: function (o) { o.success({ data: clip }); },
+      showModal: function (o) { modal = o; },
+      vibrateShort: function () {}
+    });
+    try {
+      const page = {
+        data: { settingMode: 'new', newKind: 'miniapp', setting: {} },
+        _fieldsForKind: function (kind) { return kind === 'article' ? [{ key: 'url' }] : []; },
+        setData: function (o) {
+          Object.keys(o).forEach(function (k) {
+            if (k.indexOf('setting.') === 0) {
+              page.data.setting[k.slice(8)] = o[k];
+            } else {
+              page.data[k] = o[k];
+            }
+          });
+        }
+      };
+      // 当前选中小程序，粘贴文章链接 → 自动切文章、填 url、默认名「新建文章」
+      clip = 'https://mp.weixin.qq.com/s/abc123';
+      cfg.pasteNewLink.call(page);
+      assert.strictEqual(page.data.newKind, 'article');
+      assert.strictEqual(page.data.setting.url, clip);
+      assert.strictEqual(page.data.setting.name, '新建文章');
+      assert.strictEqual(modal, null, '支持的链接不应弹窗');
+
+      // 再粘贴小程序短链 → 切回小程序、提取名称
+      clip = '#小程序://网易云音乐听歌/OmQUwB4mHH166eH';
+      cfg.pasteNewLink.call(page);
+      assert.strictEqual(page.data.newKind, 'miniapp');
+      assert.strictEqual(page.data.setting.link, clip);
+      assert.strictEqual(page.data.setting.name, '网易云音乐听歌');
+
+      // 不支持的链接：弹窗带上识别出的类型，表单不变
+      clip = 'https://music.163.com/song?id=1';
+      const before = JSON.stringify(page.data.setting);
+      cfg.pasteNewLink.call(page);
+      assert.ok(modal && modal.title === '不支持的链接' && /音乐链接/.test(modal.content));
+      assert.strictEqual(JSON.stringify(page.data.setting), before);
+      assert.strictEqual(page.data.newKind, 'miniapp');
+
+      // 编辑态：pasteAppid 仍按当前类型写入对应字段、不覆盖已有名称、不切类型
+      modal = null;
+      clip = 'https://mp.weixin.qq.com/s/xyz';
+      const editPage = {
+        data: { settingMode: 'edit', newKind: 'miniapp', setting: { kind: 'miniapp', name: '我原来的名字' } },
+        _fieldsForKind: function () { return []; },
+        setData: function (o) {
+          Object.keys(o).forEach(function (k) {
+            if (k.indexOf('setting.') === 0) {
+              editPage.data.setting[k.slice(8)] = o[k];
+            } else {
+              editPage.data[k] = o[k];
+            }
+          });
+        }
+      };
+      cfg.pasteAppid.call(editPage, { currentTarget: { dataset: { field: 'link' } } });
+      assert.strictEqual(editPage.data.setting.link, clip, '编辑态按 data-field 写入');
+      assert.strictEqual(editPage.data.setting.name, '我原来的名字', '编辑态不覆盖已有名称');
+      assert.strictEqual(editPage.data.newKind, 'miniapp', '编辑态不自动切类型');
+      assert.strictEqual(modal, null);
+    } finally {
+      global.wx = oldWx;
+    }
+  });
+}
+
+test('新增默认态：通用「链接」首行粘贴入口，未识别前不默认小程序表单', function () {
+  const fs = require('fs');
+  const path = require('path');
+  const root = '/Users/Richard/Projects/miniprogram-manager';
+  const wxml = fs.readFileSync(path.join(root, 'src/pages/index/index.wxml'), 'utf8');
+  const panel = wxml.slice(wxml.indexOf('class="setting-panel"'), wxml.indexOf('<view class="guide-mask'));
+  assert.ok(/class="setting-save setting-paste-link"[^>]*hover-class="setting-save-hover"[^>]*catchtap="pasteNewLink">粘贴链接/.test(panel),
+    '新增面板第一行应有通用「粘贴链接」按钮');
+  assert.ok(panel.indexOf('class="setting-paste-link"') < panel.indexOf('class="setting-kind-row"'),
+    '粘贴链接按钮应位于图标类型胶囊之前');
+  assert.ok(/<block wx:if="\{\{settingMode !== 'new' \|\| newKind\}\}\">/.test(panel),
+    '未识别/未手选类型前不展开表单');
+  assert.ok(!/setting\.kind === 'miniapp' \|\| !setting\.kind/.test(panel),
+    '新增空草稿不得命中小程序链接块');
+
+  const oldPage = global.Page;
+  let cfg = null;
+  global.Page = function (c) { cfg = c; };
+  try {
+    const indexPath = require.resolve('../src/pages/index/index.js');
+    delete require.cache[indexPath];
+    require(indexPath);
+  } finally {
+    global.Page = oldPage;
+  }
+  assert.strictEqual(cfg.data.newKind, '', 'newKind 默认不预选小程序');
+  const p = {
+    data: {},
+    setData: function (o) { Object.assign(this.data, o); }
+  };
+  cfg.openNewSetting.call(p);
+  assert.strictEqual(p.data.settingMode, 'new');
+  assert.strictEqual(p.data.newKind, '', '打开新增面板默认为通用链接态');
+  assert.strictEqual(p.data.setting.link, undefined, '不预填小程序链接字段');
+  assert.deepStrictEqual(p.data.settingFields, []);
+});
+
+// ---------- 已撤回视频号视频类型（防回归） ----------
+console.log('\n[视频号类型撤回]');
+{
+  const itemKinds = require('../src/registry/item-kinds.js');
+  const linkDetect = require('../src/utils/link-detect.js');
+  const fs = require('fs');
+  const path = require('path');
+  const root = '/Users/Richard/Projects/miniprogram-manager';
+
+  test('注册表不注册 channels，可创建类型仅小程序与文章', function () {
+    assert.strictEqual(itemKinds.get('channels'), null);
+    assert.deepStrictEqual(
+      itemKinds.all().filter(function (k) { return k.creatable; }).map(function (k) { return k.id; }),
+      ['miniapp', 'article']);
+  });
+
+  test('视频号链接粘贴返回不支持提示，不进入表单', function () {
+    const sph = linkDetect.detect('https://weixin.qq.com/sph/AsK4mQhik7');
+    assert.strictEqual(sph.ok, false);
+    assert.strictEqual(sph.hint, '视频号链接');
+    assert.ok(/暂不支持视频号链接，目前仅支持小程序和公众号文章链接/.test(linkDetect.unsupportedMessage(sph)));
+    const feed = linkDetect.detect('https://channels.weixin.qq.com/p/feed/f1?finderUserName=sphABC');
+    assert.strictEqual(feed.ok, false);
+    assert.strictEqual(feed.hint, '视频号链接');
+  });
+
+  test('WXML 纯 tap 分支仅文章，出厂配置与初始化无 channels', function () {
+    const wxml = fs.readFileSync(path.join(root, 'src/pages/index/index.wxml'), 'utf8');
+    assert.strictEqual((wxml.match(/wx:if="\{\{item\.kind === 'article' && !editing\}\}"/g) || []).length, 2);
+    assert.strictEqual((wxml.match(/wx:if="\{\{child\.kind === 'article' && !folderEditing\}\}"/g) || []).length, 1);
+    assert.ok(!/channels/.test(wxml));
+    const init = fs.readFileSync(path.join(root, 'src/config/desktop.init.js'), 'utf8');
+    const desktopInit = fs.readFileSync(path.join(root, 'src/services/desktop-init.js'), 'utf8');
+    assert.ok(!/channels/.test(init));
+    assert.ok(!/makeChannels|'channels'/.test(desktopInit));
+  });
+}
+
 
 console.log('\n汇总: PASS=' + passed + '  SKIP=' + skipped + '  FAIL=' + failed);

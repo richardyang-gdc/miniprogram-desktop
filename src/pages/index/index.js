@@ -6,6 +6,7 @@ const {
   loadRecent
 } = require('../../utils/apps.js');
 const linkName = require('../../utils/link-name.js');
+const linkDetect = require('../../utils/link-detect.js');
 const idUtil = require('../../utils/id.js');
 
 const storage = require('../../services/storage.js');
@@ -210,7 +211,7 @@ Page({
     // 扩展字段（文章链接）帮助展开态：存当前展开的 field key
     settingHelpKey: '',
     // 新增图标的可选类型（由 item-kinds 注册表 creatable 元数据驱动）
-    newKind: 'miniapp',
+    newKind: '',
     kindRows: [],
     swatches: COLOR_SWATCHES,
     // 外观主题：dark 深色 / light 浅色
@@ -1299,17 +1300,16 @@ Page({
     if (wx.vibrateShort) wx.vibrateShort({ type: 'light' });
   },
 
-  // 顶栏加号：新增图标到当前桌面（类型由面板选择，用模型 create 生成）
+  // 顶栏加号：新增图标默认进入通用「链接」态（不预选类型），粘贴链接或手选类型后才生成草稿
   openNewSetting() {
-    const kind = this.data.newKind || 'miniapp';
-    const created = appItem.create(kind, { id: idUtil.makeItemId('app') });
     this.setData({
-      setting: created,
+      setting: {},
       settingMode: 'new',
+      newKind: '',
       settingStepsOpen: false,
       settingHelpKey: "",
       settingNameError: false,
-      settingFields: this._fieldsForKind(created.kind)
+      settingFields: []
     });
     if (wx.vibrateShort) wx.vibrateShort({ type: 'light' });
   },
@@ -1338,10 +1338,53 @@ Page({
     }
   },
 
-  pasteAppid(e) {
+  // 新增面板：粘贴即自动识别链接类型，回填类型胶囊、链接与名称；不支持的链接弹窗说明。
+  // 编辑面板仍走 pasteAppid，保持原有「按当前类型写入对应字段、不覆盖已有名称」的行为。
+  pasteNewLink() {
     const that = this;
+    wx.getClipboardData({
+      success(res) {
+        const text = (res.data || '').trim();
+        if (!text) return;
+        const result = linkDetect.detect(text);
+        if (!result.ok) {
+          wx.showModal({
+            title: '不支持的链接',
+            content: linkDetect.unsupportedMessage(result),
+            showCancel: false
+          });
+          return;
+        }
+        const created = appItem.create(result.kind, {
+          id: idUtil.makeItemId('app'),
+          name: result.name
+        });
+        if (result.field) created[result.field] = text;
+        if (result.values) Object.assign(created, result.values);
+        that.setData({
+          newKind: result.kind,
+          setting: created,
+          settingMode: 'new',
+          settingNameError: false,
+          settingHelpKey: '',
+          settingStepsOpen: false,
+          settingFields: that._fieldsForKind(result.kind)
+        });
+        if (wx.vibrateShort) wx.vibrateShort({ type: 'light' });
+      },
+      fail() {}
+    });
+  },
+
+  pasteAppid(e) {
     // 由 data-field 决定写入哪个字段：小程序 link、文章 url；缺省兼容旧的 link
     const field = (e && e.currentTarget && e.currentTarget.dataset && e.currentTarget.dataset.field) || 'link';
+    // 新增模式下首行「粘贴链接」与输入框粘贴都走自动识别；编辑模式维持原逻辑。
+    if (this.data.settingMode === 'new') {
+      this.pasteNewLink();
+      return;
+    }
+    const that = this;
     wx.getClipboardData({
       success(res) {
         const text = (res.data || '').trim();
